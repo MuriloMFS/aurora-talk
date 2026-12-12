@@ -58,6 +58,64 @@ export interface VoiceToken {
   iceServers?: IceServer[];
 }
 
+/* ---------- salas temporárias (link do bot do Discord; docs/16) ---------- */
+
+/** Quem está na sala agora (identidade do LiveKit e nome mostrado). */
+export interface TempRoomParticipant {
+  identity: string;
+  name: string;
+}
+
+export type TempRoomEndReason = "expired" | "empty" | "host" | "bot";
+
+/** O bot pede uma sala (rota só do bot, com a chave dele). */
+export interface TempRoomCreate {
+  title?: string;
+  /** Minutos (padrão e limites em LIMITS.tempRoom*). */
+  durationMinutes?: number;
+  creator: { discordId: string; name: string };
+  discord?: { guildId?: string; channelId?: string };
+}
+
+/** O que só o bot (e quem criou) recebe: inclui o segredo do anfitrião. */
+export interface TempRoomCreated {
+  room: TempRoomInfo;
+  /** Página da sala no navegador. */
+  url: string;
+  /** Abre no app instalado. */
+  appUrl: string;
+  /** Página da sala com o segredo do anfitrião no fragmento (#), que não vai para o servidor nem para logs. */
+  hostUrl: string;
+  hostKey: string;
+}
+
+/** Estado da sala para o bot (cartão no Discord) e para a página. */
+export interface TempRoomInfo {
+  code: string;
+  title: string;
+  creatorName: string;
+  createdAt: number;
+  expiresAt: number;
+  endedAt: number | null;
+  endReason: TempRoomEndReason | null;
+  locked: boolean;
+  participants: TempRoomParticipant[];
+  /** Só nas respostas ao bot: onde está o cartão da sala no Discord (para editar depois de reiniciar). */
+  discord?: { guildId: string | null; channelId: string | null; messageId: string | null };
+}
+
+/** Convidado entrando: só o nome (ou o segredo do anfitrião, para entrar com os poderes dele). */
+export interface TempRoomJoin {
+  name: string;
+  hostKey?: string;
+}
+
+export interface TempRoomJoinResponse {
+  room: TempRoomInfo;
+  voice: VoiceToken;
+  me: TempRoomParticipant & { host: boolean };
+}
+
 export interface Member {
   user: User;
   joinedAt: number;
@@ -344,6 +402,15 @@ export const LIMITS = {
   pollAnswersMax: 10,
   /** Durações que dá para escolher, em horas: 1 h, 4 h, 8 h, 24 h, 3 dias, 1 semana. */
   pollDurationsHours: [1, 4, 8, 24, 72, 168] as readonly number[],
+  /** Salas temporárias (docs/16): duração em minutos, pessoas por sala e nome do convidado. */
+  tempRoomMinutesDefault: 120,
+  tempRoomMinutesMin: 15,
+  tempRoomMinutesMax: 480,
+  tempRoomParticipantsMax: 25,
+  tempRoomTitleMax: 80,
+  tempRoomGuestNameMax: 32,
+  /** Sala vazia por esse tempo (min) acaba sozinha. */
+  tempRoomEmptyMinutes: 10,
   /** Tamanho do trecho da mensagem respondida. */
   replyExcerptMax: 200,
   /** Emojis diferentes por mensagem. */

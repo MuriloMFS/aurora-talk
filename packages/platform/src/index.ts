@@ -11,6 +11,7 @@ export * from "./audio";
 import { listAudioDevices, startMicrophoneTest, type AudioDevices, type MicrophoneTest } from "./audio";
 export * from "./screen-share";
 export * from "./push-to-talk";
+export * from "./camera";
 
 export type PlatformKind = "tauri" | "browser";
 
@@ -98,6 +99,11 @@ export interface PlatformPort {
    * quando desce (true) e sobe (false). Devolve a função que para de observar.
    */
   watchPushToTalk(code: string, onChange: (pressed: boolean) => void): Promise<() => void>;
+  /**
+   * Links `aurora://` abertos fora do app (ex.: "Abrir no app" do bot do Discord). Entrega também o link
+   * que abriu o app, se foi ele. No navegador não acontece. Devolve a função que para de ouvir.
+   */
+  onOpenUrl(listener: (url: string) => void): Promise<() => void>;
 }
 
 /** Só links da web saem do app (evita `file:`, `javascript:` etc.). */
@@ -126,13 +132,54 @@ export interface ScreenShare {
   attach(element: HTMLVideoElement): () => void;
 }
 
+/** Pessoa na sala de mídia (salas temporárias; nos canais, a lista vem do servidor). */
+export interface MediaParticipant {
+  identity: string;
+  name: string;
+  local: boolean;
+  /** Anfitrião da sala temporária (vem da credencial, assinada pelo servidor). */
+  host: boolean;
+  microphone: boolean;
+  camera: boolean;
+  screen: boolean;
+}
+
+/** Câmera de alguém na sala (a minha ou de outra pessoa). */
+export interface CameraFeed {
+  identity: string;
+  local: boolean;
+  attach(element: HTMLVideoElement): () => void;
+}
+
+/** Mensagem do chat da sala: vai pelo canal de dados da mídia, ninguém guarda. */
+export interface MediaChatMessage {
+  id: string;
+  identity: string;
+  name: string;
+  text: string;
+  at: number;
+  local: boolean;
+}
+
+/** Por que a conexão acabou sem a pessoa pedir. */
+export type MediaEndReason = "removed" | "room_closed" | "lost";
+
 export interface MediaEngineEvents {
   onStateChange(state: VoiceConnectionState): void;
   /** Identidades (IDs de usuário) falando agora na sala. */
   onSpeakingChange(speaking: ReadonlySet<string>): void;
   /** Telas compartilhadas na sala mudaram (alguém começou/parou, inclusive eu). */
   onScreenSharesChange(shares: ScreenShare[]): void;
+  /** Salas temporárias: quem está na sala e o que cada um tem ligado. */
+  onParticipantsChange?(participants: MediaParticipant[]): void;
+  onCamerasChange?(feeds: CameraFeed[]): void;
+  onChatMessage?(message: MediaChatMessage): void;
+  /** Tirado da sala, sala encerrada ou conexão perdida de vez. */
+  onEnded?(reason: MediaEndReason): void;
 }
+
+/** Tamanho máximo de uma mensagem do chat da sala. */
+export const MEDIA_CHAT_MAX = 2000;
 
 /** Onde e como entrar na sala de mídia. `iceServers` = retransmissor TURN (quem está fora da rede do servidor). */
 export interface MediaCredentials {
@@ -161,6 +208,12 @@ export interface MediaEngine {
    */
   startScreenShare(options: ScreenShareOptions): Promise<ScreenShareResult>;
   stopScreenShare(): Promise<void>;
+  /** O que este motor sabe fazer além da voz (o motor nativo do Linux ainda não tem câmera nem chat). */
+  readonly supports: { camera: boolean; chat: boolean };
+  /** Liga ou desliga a câmera (`deviceId` = qual; padrão do sistema se vazio). */
+  setCameraEnabled(enabled: boolean, deviceId?: string): Promise<void>;
+  /** Manda uma mensagem no chat da sala (até MEDIA_CHAT_MAX caracteres). */
+  sendChat(text: string): Promise<void>;
 }
 
 /** Hoje: WebRTC do próprio WebView via LiveKit. Carregado sob demanda (só quem entra em voz baixa o código). */
@@ -220,6 +273,13 @@ export class UnavailableMediaEngine implements MediaEngine {
     throw new MediaUnavailableError(unavailableText());
   }
   async stopScreenShare(): Promise<void> {}
+  readonly supports = { camera: false, chat: false };
+  async setCameraEnabled(): Promise<void> {
+    throw new MediaUnavailableError(unavailableText());
+  }
+  async sendChat(): Promise<void> {
+    throw new MediaUnavailableError(unavailableText());
+  }
 }
 
 export function detectPlatformKind(): PlatformKind {

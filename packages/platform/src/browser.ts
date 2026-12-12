@@ -56,5 +56,9 @@ export function createBrowserPlatform(): PlatformPort {
     async watchPushToTalk(code, onChange) {
       return watchFocusedPushToTalk(code, onChange);
     },
+    // no navegador, aurora:// é do app instalado (a página da sala cuida do "Abrir no app")
+    async onOpenUrl() {
+      return () => undefined;
+    },
   };
 }

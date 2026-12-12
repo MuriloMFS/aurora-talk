@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
-    "livekit-client": "^2.23.0"
+    "livekit-client": "^2.23.0",
+    "@tauri-apps/plugin-deep-link": "^2.6.3"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

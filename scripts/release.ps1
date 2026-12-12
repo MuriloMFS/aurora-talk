@@ -8,7 +8,7 @@
 #   -SkipLinux: so o Windows. -LinuxServer: maquina Linux do build (scripts/build-linux.ps1).
 #   (a versao vem de apps/desktop/src-tauri/tauri.conf.json; para publicar no servidor: scripts/deploy.ps1)
 # Obs.: mensagens sem acento de proposito (PowerShell 5.1 le .ps1 sem BOM como ANSI).
-param([string] $Notes = '', [string] $ServerUrl = 'https://aurora.muriloferreira.dev', [switch] $Local, [switch] $SkipLinux, [string] $LinuxServer = 'mfs@192.168.50.107')
+param([string] $Notes = '', [string] $ServerUrl = 'https://aurora.muriloferreira.dev', [switch] $Local, [switch] $SkipLinux, [string] $LinuxServer = 'mfs@192.168.50.102')
 $ErrorActionPreference = 'Stop'
 
 $Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

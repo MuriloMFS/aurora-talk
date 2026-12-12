@@ -99,3 +99,8 @@ export function classifyScreenShareError(error: unknown): ScreenShareFailure {
   if (name === "NotSupportedError" || name === "DeviceUnsupportedError") return "unsupported";
   return "unknown";
 }
+
+/** O navegador deixa compartilhar a tela? (no celular, em geral não) */
+export function canShareScreen(): boolean {
+  return typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === "function";
+}

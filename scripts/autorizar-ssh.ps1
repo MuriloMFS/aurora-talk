@@ -1,6 +1,6 @@
 # Autoriza a chave SSH deste PC no servidor (uma vez só). Quem digita a senha do Linux é você;
 # depois disso o acesso (deploy, manutenção) é por chave, sem senha.
-param([string] $Server = "mfs@192.168.50.107")
+param([string] $Server = "mfs@192.168.50.102")
 $ErrorActionPreference = "Stop"
 $pub = Join-Path $env:USERPROFILE ".ssh\id_ed25519.pub"
 if (-not (Test-Path $pub)) { throw "Chave publica nao encontrada em $pub. Gere uma com: ssh-keygen -t ed25519" }

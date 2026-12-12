@@ -25,7 +25,8 @@ tauri-plugin-updater = "2.14.1"
 url = "2.5.8"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
-tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+tauri-plugin-deep-link = "2"
 tauri-plugin-autostart = "2.7.0"
 
 # Acesso ao WebView2 (Windows) para conceder microfone/câmera às telas do próprio app,

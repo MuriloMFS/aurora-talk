@@ -6,7 +6,7 @@ Usuário (internet)
   ├─ https://aurora.<domínio>  ─┐   Cloudflare Tunnel (cloudflared, já instalado no MFS-SERVER)
   └─ wss://voz.<domínio>     ──┤
                                ▼
-MFS-SERVER (Linux Mint 22.3, 192.168.50.107) — usuário mfs, sem sudo
+MFS-SERVER (Linux Mint 22.3, 192.168.50.102) — usuário mfs, sem sudo
   ├─ aurora-server  127.0.0.1:3300  site de download + API + gateway (WebSocket) + atualizações
   └─ aurora-livekit 127.0.0.1:7880  sinalização da voz/tela
                     *:7881/tcp, *:7882/udp  mídia: direto na rede local; de fora, pelo retransmissor
@@ -61,8 +61,8 @@ Como funciona:
 
 Ligar, trocar ou desligar a chave (no PC de desenvolvimento):
 ```bash
-ssh -t mfs@192.168.50.107 bash ~/aurora/bin/configurar-turn.sh
-ssh mfs@192.168.50.107 bash ~/aurora/bin/configurar-turn.sh --desligar
+ssh -t mfs@192.168.50.102 bash ~/aurora/bin/configurar-turn.sh
+ssh mfs@192.168.50.102 bash ~/aurora/bin/configurar-turn.sh --desligar
 ```
 O script pede o *Turn Token ID* e o *API Token*, confere com a Cloudflare e reinicia o servidor. `GET /api/health` mostra `"voiceRelay": true` quando está ligado.
 
@@ -71,5 +71,5 @@ Custos e limites (Cloudflare, conferido em 2026-11-12): os primeiros 1.000 GB po
 **Medido em 2026-11-12** (detalhes em `docs/spikes/medicao-voz-retransmissor.md`): forçando tudo pelo retransmissor, a tela em 1080p (cerca de 4,5 Mbps) e a voz passaram **sem perda de pacotes**, com ida e volta de **7 a 10 ms**. A medição foi feita de dentro da rede de casa; para quem está fora, some o trajeto da pessoa até a Cloudflare. Com o app 1.3.2, quem está em casa continua indo direto ao servidor, com 0 a 1 ms.
 
 Outros cuidados:
-- **Recomendado:** reservar o IP 192.168.50.107 para o servidor no DHCP do roteador.
+- **Recomendado:** reservar o IP 192.168.50.102 para o servidor no DHCP do roteador.
 - O LiveKit anuncia o IP da rede local (`advertise_internal_ip`, para quem está em casa) e o IP público. As redes do Docker não entram como candidatos.

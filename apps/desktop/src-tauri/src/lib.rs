@@ -298,6 +298,8 @@ pub fn run() {
         // Primeiro plugin, de propósito: abrir o Aurora de novo (ou clicar numa notificação) só traz
         // a janela que já está aberta, em vez de iniciar uma segunda cópia.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+        // aurora://s/<código> ("Abrir no app" do bot): com o app aberto, o single-instance repassa o link
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -320,6 +322,15 @@ pub fn run() {
             let prefs = desktop_settings::load(app.handle());
             *app.state::<DesktopPrefs>().0.lock().expect("preferências do desktop") = prefs;
             create_tray(app.handle())?;
+            // Windows e .deb: o instalador registra aurora://. O AppImage não instala nada, então registra aqui.
+            // (Não no Windows: o app de desenvolvimento tomaria o link do Aurora instalado.)
+            #[cfg(target_os = "linux")]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                if let Err(error) = app.deep_link().register_all() {
+                    log::warn!("não deu para registrar aurora:// ({error})");
+                }
+            }
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 media_permissions::allow_for_app(&window)?;

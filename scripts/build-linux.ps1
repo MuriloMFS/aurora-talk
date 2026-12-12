@@ -6,9 +6,9 @@
 # - Gere na base mais antiga suportada (Ubuntu 24.04 / Mint 22): app compilado num Linux mais novo
 #   (ex.: Kali, Debian testing) exige glibc mais nova e nao abre no Ubuntu.
 # Antes, uma vez: scripts/autorizar-ssh.ps1 -Server <host> e as dependencias de docs/13-linux.md.
-# Uso: powershell -File scripts/build-linux.ps1 [-Server mfs@192.168.50.107]
+# Uso: powershell -File scripts/build-linux.ps1 [-Server mfs@192.168.50.102]
 # Obs.: mensagens sem acento de proposito (PowerShell 5.1 le .ps1 sem BOM como ANSI).
-param([string] $Server = 'mfs@192.168.50.107')
+param([string] $Server = 'mfs@192.168.50.102')
 $ErrorActionPreference = 'Stop'
 
 $Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

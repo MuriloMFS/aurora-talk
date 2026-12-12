@@ -1,6 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrent as getDeepLinks, onOpenUrl as onDeepLink } from "@tauri-apps/plugin-deep-link";
 import { isWebUrl, type DesktopSettings, type PlatformPort, type SystemAudioCapture, type UpdateInfo, type UpdateProgress } from "./index";
 import { BADGE_SIZE, drawBadge } from "./badge";
 import { pcmChunkToAudioDataInit } from "./system-audio";
@@ -105,6 +106,20 @@ export function createTauriPlatform(): PlatformPort {
         active = false;
         channel.onmessage = () => undefined;
         void invoke("ptt_stop").catch(() => undefined);
+      };
+    },
+    // aurora:// pelo plugin deep-link; com o app já aberto, o single-instance repassa o link para cá
+    async onOpenUrl(listener) {
+      let active = true;
+      const deliver = (urls: string[] | null) => {
+        if (!active) return;
+        for (const url of urls ?? []) if (/^aurora:\/\//i.test(url)) listener(url);
+      };
+      const stop = await onDeepLink(deliver);
+      deliver(await getDeepLinks().catch(() => null));
+      return () => {
+        active = false;
+        stop();
       };
     },
     // Rust em apps/desktop/src-tauri/src/desktop_settings.rs (registro do Windows + arquivo do app).

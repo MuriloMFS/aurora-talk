@@ -2,10 +2,10 @@
 # 1) gera o site (apps/site) e o servidor num arquivo so (apps/server/dist/aurora-server.mjs)
 # 2) junta com a versao mais nova do instalador (apps/server/releases) e com deploy/linux
 # 3) envia ao servidor e roda deploy/linux/install.sh la (sem sudo; servicos do systemd do usuario)
-# Uso: pnpm deploy:server -- [-Server mfs@192.168.50.107] [-LiveKitUrl wss://voz.seudominio.com]
+# Uso: pnpm deploy:server -- [-Server mfs@192.168.50.102] [-LiveKitUrl wss://voz.seudominio.com]
 # Antes, uma vez: scripts/autorizar-ssh.ps1 (autoriza a chave SSH deste PC no servidor).
 # Obs.: mensagens sem acento de proposito (PowerShell 5.1 le .ps1 sem BOM como ANSI).
-param([string] $Server = 'mfs@192.168.50.107', [string] $LiveKitUrl = '')
+param([string] $Server = 'mfs@192.168.50.102', [string] $LiveKitUrl = '')
 $ErrorActionPreference = 'Stop'
 $Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $Ssh = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10')
@@ -21,6 +21,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'build do site falhou' }
   pnpm --filter @aurora/server bundle
   if ($LASTEXITCODE -ne 0) { throw 'pacote do servidor falhou' }
+  pnpm --filter @aurora/desktop build:sala
+  if ($LASTEXITCODE -ne 0) { throw 'build da pagina da sala falhou' }
 } finally { Pop-Location }
 
 $Releases = Join-Path $Root 'apps\server\releases'
@@ -29,6 +31,7 @@ $Stage = Join-Path $env:TEMP ("aurora-deploy-" + (Get-Date -Format 'yyyyMMddHHmm
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'bin'), (Join-Path $Stage 'releases') | Out-Null
 Copy-Item (Join-Path $Root 'apps\server\dist\aurora-server.mjs*') (Join-Path $Stage 'bin')
 Copy-Item (Join-Path $Root 'apps\site\dist') (Join-Path $Stage 'site') -Recurse
+Copy-Item (Join-Path $Root 'apps\desktop\dist-sala') (Join-Path $Stage 'sala') -Recurse
 Copy-Item (Join-Path $Releases 'latest.json') (Join-Path $Stage 'releases')
 Copy-Item (Join-Path $Releases $Latest.version) (Join-Path $Stage "releases\$($Latest.version)") -Recurse
 # arquivos do Linux sempre com quebra de linha LF (o bash nao aceita CRLF)

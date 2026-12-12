@@ -1,6 +1,7 @@
 # dependências e builds
 node_modules/
 dist/
+dist-sala/
 .turbo/
 coverage/
 *.tsbuildinfo

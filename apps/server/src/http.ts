@@ -56,7 +56,7 @@ import type { Gateway } from "./gateway.ts";
 import { isValidId } from "./ids.ts";
 import { RateLimiter } from "./rate-limit.ts";
 import type { ServerChannel, Store } from "./store.ts";
-import { registerSiteRoutes } from "./site.ts";
+import { registerRoomPage, registerSiteRoutes } from "./site.ts";
 import { FileStore, cleanFilename, detectImageType, verifyAttachment } from "./files.ts";
 import { deviceName, hashRecoveryCode, looksLikeRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, verifyTotp } from "./security.ts";
 import { createHash } from "node:crypto";
@@ -66,18 +66,12 @@ import { join } from "node:path";
 import { nextId } from "./ids.ts";
 import type { IceServerSource } from "./turn.ts";
 import { registerUpdateRoutes } from "./updates.ts";
+import { HttpError } from "./errors.ts";
+import { livekitRoomMedia, registerRoomRoutes, type RoomMedia } from "./rooms.ts";
 
-export const SERVER_VERSION = "1.17.0";
+export const SERVER_VERSION = "1.18.0";
 
-export class HttpError extends Error {
-  readonly status: number;
-  readonly code: string;
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
+export { HttpError };
 
 /* ---------- validação (mensagens em pt-BR, mostradas ao usuário) ---------- */
 const usernameField = z
@@ -264,6 +258,8 @@ interface Deps {
   turn?: IceServerSource;
   /** Pasta dos arquivos enviados (fotos de perfil). Sem ela, uma pasta temporária (testes). */
   filesDir?: string;
+  /** Pasta da página da sala temporária (apps/desktop/dist-sala). Sem ela, /s/<código> responde 404. */
+  roomPageDir?: string;
   /** Pasta do site de download (apps/site/dist). Sem ela, "/" responde 404. */
   siteDir?: string;
   /**
@@ -272,14 +268,19 @@ interface Deps {
    */
   trustCloudflare?: boolean;
   /** Só para testes: tentativas por minuto de login (padrão 10 por IP) e de código (padrão 6 a cada 5 min por conta). */
-  limits?: { auth?: number; mfa?: number; search?: number };
+  limits?: { auth?: number; mfa?: number; search?: number; roomJoin?: number; roomHost?: number };
+  /** Chave do bot do Discord para criar salas temporárias (docs/16). Sem ela, as salas ficam desligadas. */
+  botKey?: string;
+  /** Testes: LiveKit falso para as salas temporárias, e relógio. */
+  roomMedia?: RoomMedia;
+  now?: () => number;
 }
 
 const VOICE_TOKEN_TTL = "6h";
 /** Quem foi movido e não trocou de sala (app antigo) sai da sala de mídia antiga depois disso. */
 const MOVE_GRACE_MS = 15_000;
 
-export async function buildApp({ store, gateway, logger = false, releasesDir, voice, turn, siteDir, filesDir, trustCloudflare = false, limits }: Deps): Promise<FastifyInstance> {
+export async function buildApp({ store, gateway, logger = false, releasesDir, voice, turn, siteDir, filesDir, trustCloudflare = false, limits, botKey, roomMedia, now, roomPageDir }: Deps): Promise<FastifyInstance> {
   const files = new FileStore(filesDir ?? join(mkdtempSync(join(tmpdir(), "aurora-files-")), "files"));
   /** Apaga anexos abandonados e os de mensagens/canais apagados (banco e disco). */
   const sweepFiles = async (now = Date.now()) => {
@@ -312,7 +313,7 @@ export async function buildApp({ store, gateway, logger = false, releasesDir, vo
   await app.register(cors, {
     origin: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Authorization", "Content-Type"],
+    allowedHeaders: ["Authorization", "Content-Type", "X-Room-Host-Key"],
   });
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
   // Desligamento: o gateway para de consultar o banco antes de as conexões fecharem.
@@ -1742,7 +1743,20 @@ export async function buildApp({ store, gateway, logger = false, releasesDir, vo
 
   app.get(GATEWAY_PATH, { websocket: true }, (socket) => gateway.handle(socket));
 
+  const roomRoutes = registerRoomRoutes(app, {
+    store,
+    voice,
+    media: roomMedia ?? (voice ? livekitRoomMedia(voice.apiUrl ?? "http://127.0.0.1:7880", voice.apiKey, voice.apiSecret) : undefined),
+    turn,
+    botKey,
+    clientIp,
+    now,
+    joinLimit: limits?.roomJoin,
+    hostLimit: limits?.roomHost,
+  });
+  app.decorate("sweepRooms", roomRoutes.sweep);
   if (releasesDir) registerUpdateRoutes(app, releasesDir);
+  if (roomPageDir) registerRoomPage(app, roomPageDir, voice?.url || undefined);
   if (siteDir) registerSiteRoutes(app, siteDir);
 
   return app;

@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { createPlatform } from "@aurora/platform";
+import { codeFromDeepLink } from "./sala/room-view";
 import { applyTheme, readPreference, savePreference, watchSystemTheme, type ThemePreference } from "@aurora/ui/theme";
 import { ChatApp } from "./ChatApp";
 import { DEFAULT_SERVER_URL, IS_HOSTED, clearSession, isLocalAddress, lastServerUrl, loadSession, saveSession, type Session } from "./net/session";
@@ -20,6 +22,9 @@ const movedFromLocal = (() => {
 import { AuthScreen } from "./ui/AuthScreen";
 import { chatLineHeight, useSettings, type AppSettings } from "./state/settings";
 import { UpdateButton, UpdateStatus, useAppUpdate } from "./ui/update";
+
+/** Sala temporária aberta por aurora:// (carregada só quando alguém abre uma). */
+const SalaApp = lazy(() => import("./sala/SalaOverlay"));
 
 /** Preferências visuais vão para o <html> (valem também na tela de login). */
 function applyDisplaySettings({ appearance, accessibility }: AppSettings): void {
@@ -61,9 +66,40 @@ export function App() {
   // Atualizações vêm do servidor em uso (ou do último usado, na tela de login).
   const update = useAppUpdate(session?.serverUrl ?? lastServerUrl());
 
+  // ---- "Abrir no app" do bot do Discord: aurora://s/<código> ----
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const serverRef = useRef(session?.serverUrl ?? lastServerUrl());
+  serverRef.current = session?.serverUrl ?? lastServerUrl();
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void (async () => {
+      const platform = await createPlatform();
+      const info = await platform.getInfo();
+      const unlisten = await platform.onOpenUrl((url) => {
+        const code = codeFromDeepLink(url);
+        if (!code) return;
+        // Linux: o motor nativo ainda não tem câmera nem chat (doc 13): a sala completa abre no navegador
+        if (info.media === "native") void platform.openExternal(`${serverRef.current}/s/${code}`);
+        else setRoomCode(code);
+      });
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    })();
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
+
   return (
     <>
       <UpdateStatus phase={update.phase} onDismissError={update.dismissError} />
+      {roomCode && (
+        <Suspense fallback={null}>
+          <SalaApp code={roomCode} apiBase={serverRef.current} defaultName={session?.user.displayName} onClose={() => setRoomCode(null)} />
+        </Suspense>
+      )}
       {session ? (
         <ChatApp
           key={session.token}

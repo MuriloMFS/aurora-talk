@@ -181,6 +181,14 @@
   - Votos aparecem ao vivo. O resultado aparece depois de votar ou no fim, com quem votou em quê.
   - Quem criou (ou quem gerencia mensagens) pode encerrar antes.
   - Permissão nova: "Criar enquetes" (no @todos). Votar usa "Adicionar reações".
+- **1.18.0** — **salas temporárias pelo bot do Discord** ([doc 16](16-salas-pelo-bot.md)):
+  - O comando `/aurora` do bot cria uma sala e posta um cartão com "Entrar pelo navegador" e "Abrir no app". Quem criou recebe em particular o link de anfitrião.
+  - Pelo navegador, sem conta: antessala com nome, teste de microfone e prévia da câmera; na sala, voz, câmera, tela (no computador), chat e lista de pessoas.
+  - O chat vai pelo canal de dados da chamada e some com a sala. Nada é gravado.
+  - Anfitrião: trancar, silenciar, tirar da sala e encerrar para todos.
+  - A sala acaba sozinha no prazo (2 h por padrão, até 8 h) ou depois de 10 min vazia. O cartão no Discord mostra quem está e, no fim, "encerrada".
+  - Link `aurora://`: o app instalado abre a sala por cima do Aurora (no Linux, abre no navegador até o motor nativo ter câmera e chat).
+  - Segurança: código de 128 bits, credencial de convidado só para aquela sala, até 25 pessoas, limites por IP e por pessoa do Discord, CSP própria da página.
 
 ## O que fica para depois (ordem sugerida)
 escolha de microfone/fone · DMs e amigos · anexos e prévia de links · cargos e permissões (pacote `permissions` do doc 03) · lista virtualizada para canais grandes · servidor hospedado (VPS) com HTTPS · depois, o restante do roadmap.

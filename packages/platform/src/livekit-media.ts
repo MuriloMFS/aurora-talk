@@ -1,7 +1,31 @@
-import { AudioPresets, ConnectionState, Room, RoomEvent, Track, type AudioCaptureOptions, type LocalAudioTrack, type RemoteTrack } from "livekit-client";
+import { AudioPresets, ConnectionState, DisconnectReason, Room, RoomEvent, Track, type AudioCaptureOptions, type LocalAudioTrack, type Participant, type RemoteTrack } from "livekit-client";
 import { DEFAULT_VOICE_SETTINGS, captureConstraints, type VoiceSettings } from "./audio";
 import { MicrophoneGain } from "./gain-processor";
-import type { MediaCredentials, MediaEngine, MediaEngineEvents, PlatformInfo, PlatformPort, ScreenShare, SystemAudioCapture, VoiceConnectionState } from "./index";
+import { MEDIA_CHAT_MAX, type CameraFeed, type MediaCredentials, type MediaEngine, type MediaEngineEvents, type MediaParticipant, type PlatformInfo, type PlatformPort, type ScreenShare, type SystemAudioCapture, type VoiceConnectionState } from "./index";
+import { parseChatPayload } from "./camera";
+
+/** Tópico do canal de dados usado pelo chat da sala. */
+const CHAT_TOPIC = "aurora-chat";
+
+const isHost = (participant: Participant): boolean => {
+  try {
+    return (JSON.parse(participant.metadata || "{}") as { host?: unknown }).host === true;
+  } catch {
+    return false;
+  }
+};
+
+function participantOf(participant: Participant, local: boolean): MediaParticipant {
+  return {
+    identity: participant.identity,
+    name: participant.name || participant.identity,
+    local,
+    host: isHost(participant),
+    microphone: participant.isMicrophoneEnabled,
+    camera: participant.isCameraEnabled,
+    screen: participant.isScreenShareEnabled,
+  };
+}
 import { rtcConfigFor } from "./ice";
 import { SCREEN_SHARE_PROFILES, canExcludeOwnAudio, displayMediaOptions, type ScreenShareOptions, type ScreenShareResult } from "./screen-share";
 
@@ -24,6 +48,17 @@ type VideoTrack = Pick<RemoteTrack, "attach" | "detach">;
 const captureOptions = (voice: VoiceSettings): AudioCaptureOptions => captureConstraints(voice) as AudioCaptureOptions;
 
 
+function feedOf(identity: string, local: boolean, track: VideoTrack): CameraFeed {
+  return {
+    identity,
+    local,
+    attach(element) {
+      track.attach(element);
+      return () => void track.detach(element);
+    },
+  };
+}
+
 function shareOf(identity: string, local: boolean, track: VideoTrack): ScreenShare {
   return {
     identity,
@@ -43,6 +78,9 @@ export class LiveKitMediaEngine implements MediaEngine {
   private readonly audioElements = new Set<HTMLMediaElement>();
   /** Telas remotas por identidade. */
   private readonly remoteShares = new Map<string, VideoTrack>();
+  /** Câmeras remotas por identidade. */
+  private readonly remoteCameras = new Map<string, VideoTrack>();
+  readonly supports = { camera: true, chat: true };
   /** Som do computador capturado pelo app (transmissão em andamento). */
   private systemAudio: SystemAudioCapture | null = null;
   /** Dispositivos, volumes e processamento escolhidos nas configurações. */
@@ -82,6 +120,9 @@ export class LiveKitMediaEngine implements MediaEngine {
       else if (publication.source === Track.Source.ScreenShare) {
         this.remoteShares.set(participant.identity, track);
         this.emitShares();
+      } else if (publication.source === Track.Source.Camera) {
+        this.remoteCameras.set(participant.identity, track);
+        this.emitCameras();
       }
     });
     room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
@@ -89,7 +130,36 @@ export class LiveKitMediaEngine implements MediaEngine {
       else if (publication.source === Track.Source.ScreenShare) {
         this.remoteShares.delete(participant.identity);
         this.emitShares();
+      } else if (publication.source === Track.Source.Camera) {
+        this.remoteCameras.delete(participant.identity);
+        this.emitCameras();
       }
+    });
+    // quem está na sala e o que tem ligado (salas temporárias)
+    for (const event of [
+      RoomEvent.ParticipantConnected,
+      RoomEvent.ParticipantDisconnected,
+      RoomEvent.ParticipantNameChanged,
+      RoomEvent.ParticipantMetadataChanged,
+      RoomEvent.TrackMuted,
+      RoomEvent.TrackUnmuted,
+      RoomEvent.TrackPublished,
+      RoomEvent.TrackUnpublished,
+      RoomEvent.LocalTrackPublished,
+      RoomEvent.LocalTrackUnpublished,
+    ] as const) {
+      room.on(event, () => this.emitParticipants());
+    }
+    room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      if (topic !== CHAT_TOPIC || !participant) return;
+      const message = parseChatPayload(payload, MEDIA_CHAT_MAX);
+      if (!message) return;
+      events.onChatMessage?.({ ...message, identity: participant.identity, name: participant.name || participant.identity, at: Date.now(), local: false });
+    });
+    room.on(RoomEvent.Disconnected, (reason) => {
+      if (this.room !== room) return; // saída pedida (leave): não é "fim"
+      const ended = reason === DisconnectReason.PARTICIPANT_REMOVED ? "removed" : reason === DisconnectReason.ROOM_DELETED ? "room_closed" : reason === DisconnectReason.CLIENT_INITIATED ? null : "lost";
+      if (ended) events.onEnded?.(ended);
     });
     // Minha tela começou/parou (inclusive pelo botão "Parar de compartilhar" do sistema).
     room.on(RoomEvent.LocalTrackPublished, (publication) => publication.source === Track.Source.ScreenShare && this.emitShares());
@@ -102,6 +172,7 @@ export class LiveKitMediaEngine implements MediaEngine {
     this.pushToTalk = options.pushToTalk ?? null;
     await this.updateMicrophone();
     events.onStateChange("connected");
+    this.emitParticipants();
   }
 
   async applyVoiceSettings(next: VoiceSettings): Promise<void> {
@@ -153,7 +224,10 @@ export class LiveKitMediaEngine implements MediaEngine {
     for (const element of this.audioElements) element.remove();
     this.audioElements.clear();
     this.remoteShares.clear();
+    this.remoteCameras.clear();
     this.events?.onScreenSharesChange([]);
+    this.events?.onCamerasChange?.([]);
+    this.events?.onParticipantsChange?.([]);
     this.events = null;
   }
 
@@ -302,6 +376,41 @@ export class LiveKitMediaEngine implements MediaEngine {
     await this.room?.localParticipant.setScreenShareEnabled(false);
     await this.stopSystemAudio();
     this.emitShares();
+  }
+
+  async setCameraEnabled(enabled: boolean, deviceId?: string): Promise<void> {
+    const room = this.room;
+    if (!room) throw new Error("Entre na sala para ligar a câmera.");
+    await room.localParticipant.setCameraEnabled(enabled, enabled ? { deviceId: deviceId || undefined, resolution: { width: 1280, height: 720, frameRate: 30 } } : undefined);
+    this.emitCameras();
+    this.emitParticipants();
+  }
+
+  async sendChat(text: string): Promise<void> {
+    const room = this.room;
+    if (!room) throw new Error("Entre na sala para escrever no chat.");
+    const clean = text.trim().slice(0, MEDIA_CHAT_MAX);
+    if (!clean) return;
+    const id = globalThis.crypto.randomUUID();
+    await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ id, text: clean })), { reliable: true, topic: CHAT_TOPIC });
+    const me = room.localParticipant;
+    this.events?.onChatMessage?.({ id, identity: me.identity, name: me.name || me.identity, text: clean, at: Date.now(), local: true });
+  }
+
+  private emitCameras(): void {
+    const room = this.room;
+    if (!room || !this.events?.onCamerasChange) return;
+    const feeds: CameraFeed[] = [];
+    const local = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track;
+    if (local && !local.isMuted) feeds.push(feedOf(room.localParticipant.identity, true, local));
+    for (const [identity, track] of this.remoteCameras) feeds.push(feedOf(identity, false, track));
+    this.events.onCamerasChange(feeds);
+  }
+
+  private emitParticipants(): void {
+    const room = this.room;
+    if (!room || !this.events?.onParticipantsChange) return;
+    this.events.onParticipantsChange([participantOf(room.localParticipant, true), ...[...room.remoteParticipants.values()].map((p) => participantOf(p, false))]);
   }
 
   private emitShares(): void {

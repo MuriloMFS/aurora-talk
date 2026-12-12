@@ -11,6 +11,7 @@ const host = process.env.AURORA_HOST ?? "0.0.0.0"; // 0.0.0.0 permite acesso pel
 const dbPath = process.env.AURORA_DB ?? fileURLToPath(new URL("../data/aurora.db", import.meta.url));
 const releasesDir = process.env.AURORA_RELEASES ?? fileURLToPath(new URL("../releases", import.meta.url));
 const siteDir = process.env.AURORA_SITE ?? fileURLToPath(new URL("../../site/dist", import.meta.url));
+const roomPageDir = process.env.AURORA_SALA ?? fileURLToPath(new URL("../../desktop/dist-sala", import.meta.url));
 const trustCloudflare = process.env.AURORA_TRUST_CLOUDFLARE === "1";
 if (trustCloudflare && host !== "127.0.0.1") {
   console.error("AURORA_TRUST_CLOUDFLARE=1 exige AURORA_HOST=127.0.0.1 (senão o IP real pode ser forjado). Saindo.");
@@ -32,7 +33,10 @@ const turnKeyId = process.env.CLOUDFLARE_TURN_KEY_ID?.trim();
 const turnApiToken = process.env.CLOUDFLARE_TURN_API_TOKEN?.trim();
 const turn = turnKeyId && turnApiToken ? cloudflareTurn({ keyId: turnKeyId, apiToken: turnApiToken }) : undefined;
 const filesDir = join(dirname(dbPath), "files");
-const app = await buildApp({ store, gateway, logger: true, releasesDir, voice, turn, siteDir, filesDir, trustCloudflare });
+// Salas temporárias pelo bot do Discord (docs/16): a mesma chave fica no .env do bot. Curta demais = desligado.
+const botKey = process.env.AURORA_BOT_KEY?.trim();
+if (botKey && botKey.length < 32) console.warn("AURORA_BOT_KEY com menos de 32 caracteres: salas temporárias desligadas.");
+const app = await buildApp({ store, gateway, logger: true, releasesDir, voice, turn, siteDir, roomPageDir, filesDir, trustCloudflare, botKey: botKey && botKey.length >= 32 ? botKey : undefined });
 
 await app.listen({ port, host });
 
@@ -49,6 +53,7 @@ console.log(`  Banco de dados:  ${dbPath}`);
 console.log(`  Atualizações:    ${releasesDir}`);
 console.log(`  Site:            ${siteDir}`);
 console.log(`  Voz pela internet: ${turn ? "retransmissor TURN da Cloudflare ligado" : "sem retransmissor (só conexão direta à mídia)"}`);
+console.log(`  Salas pelo bot:   ${botKey && botKey.length >= 32 ? "ligadas" : "desligadas (sem AURORA_BOT_KEY)"}`);
 console.log("  Ctrl+C para parar.\n");
 
 const shutdown = async () => {

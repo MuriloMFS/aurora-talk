@@ -90,6 +90,9 @@ EOF
   umask 022
 fi
 chmod 600 "$ENV"
+# 1.18: página das salas temporárias e chave do bot do Discord (gerada aqui, uma vez; o bot usa a mesma no .env dele)
+grep -q "^AURORA_SALA=" "$ENV" || echo "AURORA_SALA=$APP/sala" >> "$ENV"
+grep -q "^AURORA_BOT_KEY=" "$ENV" || echo "AURORA_BOT_KEY=$(head -c 32 /dev/urandom | base64 | tr -d "/+=\n")" >> "$ENV"
 if [ -n "$LIVEKIT_URL" ]; then
   case "$LIVEKIT_URL" in wss://*) ;; *) fail "--livekit-url precisa começar com wss:// (recebido: $LIVEKIT_URL)" ;; esac
   sed -i "s#^AURORA_LIVEKIT_URL=.*#AURORA_LIVEKIT_URL=$LIVEKIT_URL#" "$ENV"
@@ -143,6 +146,9 @@ install -m 755 "$SRC/aurora-ipwatch.sh" "$APP/bin/aurora-ipwatch.sh"
 install -m 755 "$SRC/configurar-turn.sh" "$APP/bin/configurar-turn.sh"
 [ -f "$SRC/bin/aurora-server.mjs.map" ] && install -m 644 "$SRC/bin/aurora-server.mjs.map" "$APP/bin/aurora-server.mjs.map"
 rm -rf "$APP/site.new" && cp -r "$SRC/site" "$APP/site.new" && rm -rf "$APP/site" && mv "$APP/site.new" "$APP/site"
+if [ -d "$SRC/sala" ]; then
+  rm -rf "$APP/sala.new" && cp -r "$SRC/sala" "$APP/sala.new" && rm -rf "$APP/sala" && mv "$APP/sala.new" "$APP/sala"
+fi
 cp -r "$SRC/releases/." "$APP/releases/"
 
 systemctl --user enable aurora-server.service aurora-livekit.service >/dev/null

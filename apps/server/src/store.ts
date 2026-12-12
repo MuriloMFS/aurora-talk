@@ -184,6 +184,32 @@ const toFile = (r: FileRow): StoredFile => ({
   width: r.width,
   height: r.height,
 });
+/** Sala temporária guardada (o segredo do anfitrião só como hash). */
+export interface TempRoomRow {
+  code: string;
+  title: string;
+  creatorDiscordId: string;
+  creatorName: string;
+  discordGuildId: string | null;
+  discordChannelId: string | null;
+  discordMessageId: string | null;
+  hostKeyHash: string;
+  createdAt: number;
+  expiresAt: number;
+  lastActiveAt: number;
+  endedAt: number | null;
+  endReason: string | null;
+  locked: boolean;
+}
+interface TempRoomSql {
+  code: string; title: string; creator_discord_id: string; creator_name: string; discord_guild_id: string | null; discord_channel_id: string | null; discord_message_id: string | null;
+  host_key_hash: string; created_at: number; expires_at: number; last_active_at: number; ended_at: number | null; end_reason: string | null; locked: number;
+}
+const tempRoomFromSql = (r: TempRoomSql): TempRoomRow => ({
+  code: r.code, title: r.title, creatorDiscordId: r.creator_discord_id, creatorName: r.creator_name, discordGuildId: r.discord_guild_id, discordChannelId: r.discord_channel_id, discordMessageId: r.discord_message_id,
+  hostKeyHash: r.host_key_hash, createdAt: r.created_at, expiresAt: r.expires_at, lastActiveAt: r.last_active_at, endedAt: r.ended_at, endReason: r.end_reason, locked: r.locked === 1,
+});
+
 interface ChannelRow { id: number; guild_id: number; name: string; position: number; type: ChannelType }
 interface GuildRow { id: number; name: string; owner_id: number; icon_id: number | null; banner_id: number | null; created_at: number }
 interface MemberRow extends UserRow { joined_at: number }
@@ -356,6 +382,64 @@ export class Store {
       this.run("UPDATE roles SET permissions = permissions | ? WHERE id = guild_id", PERMISSIONS.SEND_POLLS);
       this.db.exec("PRAGMA user_version = 3");
     }
+    // 1.18: salas temporárias criadas pelo bot do Discord (docs/16). Sem ligação com contas nem servidores.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS temp_rooms (
+        code TEXT PRIMARY KEY, title TEXT NOT NULL,
+        creator_discord_id TEXT NOT NULL, creator_name TEXT NOT NULL,
+        discord_guild_id TEXT, discord_channel_id TEXT, discord_message_id TEXT,
+        host_key_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_active_at INTEGER NOT NULL,
+        ended_at INTEGER, end_reason TEXT, locked INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS temp_rooms_open ON temp_rooms(ended_at, expires_at);`);
+  }
+
+  /* ---------- salas temporárias ---------- */
+  createTempRoom(room: Omit<TempRoomRow, "discordMessageId" | "lastActiveAt" | "endedAt" | "endReason" | "locked">): void {
+    this.run(
+      `INSERT INTO temp_rooms (code, title, creator_discord_id, creator_name, discord_guild_id, discord_channel_id, host_key_hash, created_at, expires_at, last_active_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      room.code, room.title, room.creatorDiscordId, room.creatorName, room.discordGuildId, room.discordChannelId, room.hostKeyHash, room.createdAt, room.expiresAt, room.createdAt,
+    );
+  }
+
+  getTempRoom(code: string): TempRoomRow | undefined {
+    const row = this.one<TempRoomSql>("SELECT * FROM temp_rooms WHERE code = ?", code);
+    return row && tempRoomFromSql(row);
+  }
+
+  /** Salas abertas (não encerradas), as mais novas primeiro. */
+  openTempRooms(): TempRoomRow[] {
+    return this.all<TempRoomSql>("SELECT * FROM temp_rooms WHERE ended_at IS NULL ORDER BY created_at DESC").map(tempRoomFromSql);
+  }
+
+  countOpenTempRoomsBy(discordId: string): number {
+    return this.one<{ n: number }>("SELECT COUNT(*) AS n FROM temp_rooms WHERE ended_at IS NULL AND creator_discord_id = ?", discordId)?.n ?? 0;
+  }
+
+  /** Encerra uma vez só: devolve false se já estava encerrada. */
+  endTempRoom(code: string, reason: string, now: number): boolean {
+    const before = this.getTempRoom(code);
+    if (!before || before.endedAt !== null) return false;
+    this.run("UPDATE temp_rooms SET ended_at = ?, end_reason = ? WHERE code = ? AND ended_at IS NULL", now, reason, code);
+    return true;
+  }
+
+  setTempRoomLocked(code: string, locked: boolean): void {
+    this.run("UPDATE temp_rooms SET locked = ? WHERE code = ?", locked ? 1 : 0, code);
+  }
+
+  setTempRoomDiscordMessage(code: string, messageId: string): void {
+    this.run("UPDATE temp_rooms SET discord_message_id = ? WHERE code = ?", messageId, code);
+  }
+
+  touchTempRoom(code: string, now: number): void {
+    this.run("UPDATE temp_rooms SET last_active_at = ? WHERE code = ?", now, code);
+  }
+
+  /** Salas encerradas há mais de `olderThan` ms saem do banco (sem rastro). */
+  purgeTempRooms(before: number): void {
+    this.run("DELETE FROM temp_rooms WHERE ended_at IS NOT NULL AND ended_at < ?", before);
   }
 
   close(): void {

@@ -1,4 +1,4 @@
-import type { PollCreate, MessageSearchResult, SearchHas, ApiErrorBody, Attachment, DmChannel, Relationship, SecurityInfo, UserSettings, AuditLogEntry, AuthResponse, Ban, Channel, ChannelType, Guild, Id, Invite, InviteDetails, Message, Overwrite, Role, User, VoiceToken } from "@aurora/schema";
+import type { PollCreate, MessageSearchResult, SearchHas, ApiErrorBody, Attachment, DmChannel, Relationship, SecurityInfo, UserSettings, AuditLogEntry, AuthResponse, Ban, Channel, ChannelType, Guild, Id, Invite, InviteDetails, Message, Overwrite, Role, TempRoomInfo, TempRoomJoinResponse, User, VoiceToken } from "@aurora/schema";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -22,8 +22,8 @@ export class ApiClient {
     this.token = token;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = {};
+  private async request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
+    const headers: Record<string, string> = { ...extraHeaders };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
@@ -43,6 +43,23 @@ export class ApiClient {
       throw new ApiError(response.status, error?.code ?? "http_error", error?.message ?? `O servidor respondeu com erro ${response.status}.`);
     }
     return data as T;
+  }
+
+  /* ---------- salas temporárias (link do bot; sem conta) ---------- */
+  room(code: string) {
+    return this.request<TempRoomInfo>("GET", `/api/rooms/${encodeURIComponent(code)}`);
+  }
+  joinRoom(code: string, name: string, hostKey?: string) {
+    return this.request<TempRoomJoinResponse>("POST", `/api/rooms/${encodeURIComponent(code)}/join`, { name, ...(hostKey ? { hostKey } : {}) });
+  }
+  endRoom(code: string, hostKey: string) {
+    return this.request<TempRoomInfo>("POST", `/api/rooms/${encodeURIComponent(code)}/end`, undefined, { "X-Room-Host-Key": hostKey });
+  }
+  lockRoom(code: string, hostKey: string, locked: boolean) {
+    return this.request<TempRoomInfo>("PUT", `/api/rooms/${encodeURIComponent(code)}/lock`, { locked }, { "X-Room-Host-Key": hostKey });
+  }
+  roomParticipant(code: string, hostKey: string, identity: string, action: "remove" | "mute") {
+    return this.request<void>("POST", `/api/rooms/${encodeURIComponent(code)}/participants/${encodeURIComponent(identity)}/${action}`, undefined, { "X-Room-Host-Key": hostKey });
   }
 
   register(username: string, password: string, displayName?: string, device?: string) {

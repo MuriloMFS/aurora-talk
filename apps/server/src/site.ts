@@ -58,3 +58,53 @@ export function registerSiteRoutes(app: FastifyInstance, siteDir: string): void 
     return reply.callNotFound();
   });
 }
+
+/**
+ * Página da sala temporária (docs/16): `/s/<código>` devolve o HTML e `/sala/*` o resto (gerados por
+ * `pnpm --filter @aurora/desktop build:sala`). CSP própria: microfone, câmera e tela liberados só
+ * para esta página, e conexão só com o próprio servidor e o servidor de voz.
+ */
+export function registerRoomPage(app: FastifyInstance, roomDir: string, mediaUrl: string | undefined): void {
+  const root = resolve(roomDir);
+  const page = resolve(root, "sala.html");
+  if (!existsSync(page)) {
+    app.log.warn(`página da sala não encontrada em ${root}: os links /s/<código> ficam desligados`);
+    return;
+  }
+  // voz no mesmo host (url vazia) = porta 7880 do endereço por onde a pessoa chegou: libera ws/wss
+  const media = mediaUrl ? [mediaUrl, mediaUrl.replace(/^ws/, "http")].join(" ") : "ws: wss:";
+  const headers: Record<string, string> = {
+    "Content-Security-Policy": [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "img-src 'self' data: blob:",
+      "media-src 'self' blob:",
+      "font-src 'self'",
+      `connect-src 'self' ${media}`,
+      "worker-src 'self' blob:",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join("; "),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex, nofollow",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self), autoplay=(self), geolocation=()",
+  };
+  const send = (reply: FastifyReply, path: string, cache: string) => {
+    const type = TYPES[extname(path).toLowerCase()];
+    if (!type) return reply.callNotFound();
+    for (const [name, value] of Object.entries(headers)) reply.header(name, value);
+    return reply.header("Content-Type", type).header("Content-Length", statSync(path).size).header("Cache-Control", cache).send(createReadStream(path));
+  };
+
+  app.get<{ Params: { code: string } }>("/s/:code", async (_request, reply) => send(reply, page, "no-store"));
+  app.get<{ Params: { "*": string } }>("/sala/*", async (request, reply) => {
+    const wanted = request.params["*"];
+    const path = SAFE_PATH.test(wanted) && !wanted.includes("..") ? resolve(root, wanted) : null;
+    if (!path || !path.startsWith(root + sep) || path === page || !existsSync(path) || !statSync(path).isFile()) return reply.callNotFound();
+    return send(reply, path, wanted.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache");
+  });
+}
