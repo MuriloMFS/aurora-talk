@@ -366,6 +366,7 @@ describe("salas temporárias: página", () => {
     mkdirSync(joinPath(dir, "assets"));
     writeFileSync(joinPath(dir, "sala.html"), "<!doctype html><title>sala</title>");
     writeFileSync(joinPath(dir, "assets", "sala-abc.js"), "console.log(1)");
+    writeFileSync(joinPath(dir, "assets", "gtcrn-abc.wasm"), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
     const other = new Store(":memory:");
     const page = await buildApp({ store: other, gateway: new Gateway(other), roomPageDir: dir, voice: { apiKey: "k", apiSecret: "s", url: "wss://voz.exemplo.dev" } });
     const html = await page.inject({ url: "/s/AbCdEfGhIjKlMnOpQrSt_-" });
@@ -375,6 +376,13 @@ describe("salas temporárias: página", () => {
     expect(html.headers["content-security-policy"]).toContain("connect-src 'self' wss://voz.exemplo.dev https://voz.exemplo.dev");
     expect(html.headers["permissions-policy"]).toContain("microphone=(self)");
     expect(html.headers["referrer-policy"]).toBe("no-referrer");
+    // supressão de ruído: o filtro é WebAssembly (só compila WebAssembly; eval de JavaScript continua proibido)
+    expect(html.headers["content-security-policy"]).toContain("script-src 'self' 'wasm-unsafe-eval';");
+    expect(html.headers["content-security-policy"]).not.toContain("'unsafe-eval'");
+    const wasm = await page.inject({ url: "/sala/assets/gtcrn-abc.wasm" });
+    expect(wasm.statusCode).toBe(200);
+    expect(wasm.headers["content-type"]).toBe("application/wasm");
+    expect(wasm.rawPayload.length).toBe(8);
     const asset = await page.inject({ url: "/sala/assets/sala-abc.js" });
     expect(asset.statusCode).toBe(200);
     expect(asset.headers["cache-control"]).toContain("immutable");

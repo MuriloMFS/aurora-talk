@@ -12,6 +12,7 @@ import { listAudioDevices, startMicrophoneTest, type AudioDevices, type Micropho
 export * from "./screen-share";
 export * from "./push-to-talk";
 export * from "./camera";
+export { NOISE_FILTER_SAMPLE_RATE, supportsNoiseFilter, type NoiseSuppression } from "./noise-filter";
 
 export type PlatformKind = "tauri" | "browser";
 

@@ -1,6 +1,7 @@
 import { AudioPresets, ConnectionState, DisconnectReason, Room, RoomEvent, Track, type AudioCaptureOptions, type LocalAudioTrack, type Participant, type RemoteTrack } from "livekit-client";
 import { DEFAULT_VOICE_SETTINGS, captureConstraints, type VoiceSettings } from "./audio";
-import { MicrophoneGain } from "./gain-processor";
+import { MicrophoneProcessor } from "./gain-processor";
+import { supportsNoiseFilter } from "./noise-filter";
 import { MEDIA_CHAT_MAX, type CameraFeed, type MediaCredentials, type MediaEngine, type MediaEngineEvents, type MediaParticipant, type PlatformInfo, type PlatformPort, type ScreenShare, type SystemAudioCapture, type VoiceConnectionState } from "./index";
 import { parseChatPayload } from "./camera";
 
@@ -190,25 +191,33 @@ export class LiveKitMediaEngine implements MediaEngine {
     if (captureChanged && microphone) await microphone.restartTrack(captureOptions(next));
     if (previous.outputDeviceId !== next.outputDeviceId) await room.switchActiveDevice("audiooutput", next.outputDeviceId);
     for (const element of this.audioElements) element.volume = next.outputVolume / 100;
-    await this.applyMicrophoneVolume();
+    await this.applyMicrophoneProcessing();
   }
 
   private microphone(): LocalAudioTrack | undefined {
     return this.room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
   }
 
-  /** 100% = trilha original; diferente disso, passa pelo ganho antes de ir para a sala. */
-  private async applyMicrophoneVolume(): Promise<void> {
+  /**
+   * Volume 100% e sem filtro inteligente = trilha original. Senão, passa pelo processador
+   * (filtro de ruído e/ou volume) antes de ir para a sala.
+   */
+  private async applyMicrophoneProcessing(): Promise<void> {
     const microphone = this.microphone();
     if (!microphone) return;
     const factor = this.voice.inputVolume / 100;
+    const denoise = this.voice.noiseSuppression === "ai" && supportsNoiseFilter();
     const current = microphone.getProcessor();
-    if (current instanceof MicrophoneGain) {
-      if (factor === 1) await microphone.stopProcessor();
-      else current.setValue(factor);
+    if (current instanceof MicrophoneProcessor && current.denoise === denoise) {
+      if (factor === 1 && !denoise) await microphone.stopProcessor();
+      else current.setGain(factor);
       return;
     }
-    if (factor !== 1) await microphone.setProcessor(new MicrophoneGain(factor));
+    if (factor === 1 && !denoise) {
+      if (current) await microphone.stopProcessor();
+      return;
+    }
+    await microphone.setProcessor(new MicrophoneProcessor({ gain: factor, denoise }));
   }
 
   async leave(): Promise<void> {
@@ -266,7 +275,7 @@ export class LiveKitMediaEngine implements MediaEngine {
     }
     if (open) {
       await local.setMicrophoneEnabled(true);
-      await this.applyMicrophoneVolume(); // o microfone nasceu agora
+      await this.applyMicrophoneProcessing(); // o microfone nasceu agora
       return;
     }
     // apertar para falar com a tecla solta: prepara o microfone já fechado, para a 1ª fala não demorar
@@ -277,7 +286,7 @@ export class LiveKitMediaEngine implements MediaEngine {
     }
     await track.mute();
     await local.publishTrack(track, { source: Track.Source.Microphone });
-    await this.applyMicrophoneVolume();
+    await this.applyMicrophoneProcessing();
     if (this.pushToTalk !== false && !this.userMuted) await track.unmute(); // apertou enquanto preparava
   }
 

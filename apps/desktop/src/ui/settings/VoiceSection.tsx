@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { listVoiceDevices, onAudioDevicesChange, startVoiceMicrophoneTest, type AudioDevices, type MicrophoneTest, type PlatformInfo, type ScreenShareQuality } from "@aurora/platform";
+import { listVoiceDevices, onAudioDevicesChange, startVoiceMicrophoneTest, type AudioDevices, type MicrophoneTest, type NoiseSuppression, type PlatformInfo, type ScreenShareQuality } from "@aurora/platform";
 import { effectiveProcessing, patchSettings, useSettings, type InputProfile, type VoicePrefs } from "../../state/settings";
 import { QUALITIES, loadScreenShareOptions, saveScreenShareOptions, spec } from "../ScreenShareDialog";
 import { voiceSettingsOf } from "../../voice-settings";
@@ -11,6 +11,21 @@ const PROFILES: { value: InputProfile; title: string; hint: string }[] = [
   { value: "studio", title: "Som puro", hint: "Sem nenhum tratamento. Para microfones bons em lugar silencioso (ou música)." },
   { value: "custom", title: "Escolher cada ajuste", hint: "Ligue e desligue cada tratamento abaixo." },
 ];
+
+const NOISE_OPTIONS: { value: NoiseSuppression; label: string }[] = [
+  { value: "ai", label: "Inteligente (recomendada)" },
+  { value: "standard", label: "Padrão do sistema" },
+  { value: "off", label: "Desligada" },
+];
+
+/** O que cada supressão faz, e o que vale de fato neste app. */
+export function noiseHint(mode: NoiseSuppression, native: boolean): string {
+  if (mode === "off") return "Seu microfone vai como está, com todo o barulho de fundo.";
+  if (mode === "standard") return "Abafa ruído constante, como ventilador e ar-condicionado. Mais leve para o computador.";
+  return native
+    ? "No app para Linux, por enquanto, a inteligente usa a padrão do sistema."
+    : "Tira teclado, cliques, ventilador e barulhos de fundo sem abafar a sua voz. Roda no seu computador.";
+}
 
 const percent = (value: number) => `${value}%`;
 
@@ -169,12 +184,13 @@ export function VoiceSection({ platform }: { platform: PlatformInfo | null }) {
           disabled={voice.profile !== "custom"}
           onChange={(on) => setVoice({ echoCancellation: on })}
         />
-        <SwitchRow
+        <SelectField
           label="Supressão de ruído"
-          hint="Abafa teclado, ventilador e barulho de fundo."
-          checked={processing.noiseSuppression}
+          value={processing.noiseSuppression}
+          options={NOISE_OPTIONS}
+          hint={noiseHint(processing.noiseSuppression, native)}
           disabled={voice.profile !== "custom"}
-          onChange={(on) => setVoice({ noiseSuppression: on })}
+          onChange={(mode) => setVoice({ noiseSuppression: mode as NoiseSuppression })}
         />
         <SwitchRow
           label="Ganho automático"

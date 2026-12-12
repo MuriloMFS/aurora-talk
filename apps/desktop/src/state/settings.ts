@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { NoiseSuppression } from "@aurora/platform";
 import { PTT_RELEASE_DEFAULT, PTT_RELEASE_MAX, PTT_RELEASE_MIN, pttVirtualKey } from "@aurora/platform";
 import { SOUND_IDS, type SoundId } from "../sounds";
 
@@ -27,7 +28,8 @@ export interface VoicePrefs {
   profile: InputProfile;
   /** Só valem no perfil "custom". */
   echoCancellation: boolean;
-  noiseSuppression: boolean;
+  /** "ai": supressão inteligente; "standard": a do sistema; "off": nenhuma. */
+  noiseSuppression: NoiseSuppression;
   autoGainControl: boolean;
   inputMode: InputMode;
   /** Tecla (KeyboardEvent.code) ou "Mouse3/4/5" do apertar para falar; null = ainda não escolhida. */
@@ -84,7 +86,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     outputVolume: 100,
     profile: "isolation",
     echoCancellation: true,
-    noiseSuppression: true,
+    noiseSuppression: "ai",
     autoGainControl: true,
     inputMode: "voice",
     pttKey: null,
@@ -99,9 +101,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 /** Processamento de voz que vale de fato, conforme o perfil. */
-export function effectiveProcessing(voice: VoicePrefs): { echoCancellation: boolean; noiseSuppression: boolean; autoGainControl: boolean } {
-  if (voice.profile === "isolation") return { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-  if (voice.profile === "studio") return { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+export function effectiveProcessing(voice: VoicePrefs): { echoCancellation: boolean; noiseSuppression: NoiseSuppression; autoGainControl: boolean } {
+  if (voice.profile === "isolation") return { echoCancellation: true, noiseSuppression: "ai", autoGainControl: true };
+  if (voice.profile === "studio") return { echoCancellation: false, noiseSuppression: "off", autoGainControl: false };
   return { echoCancellation: voice.echoCancellation, noiseSuppression: voice.noiseSuppression, autoGainControl: voice.autoGainControl };
 }
 
@@ -138,7 +140,9 @@ export function sanitizeSettings(raw: unknown): AppSettings {
       outputVolume: num(voice.outputVolume, 0, 100, d.voice.outputVolume),
       profile: oneOf(voice.profile, ["isolation", "studio", "custom"], d.voice.profile),
       echoCancellation: bool(voice.echoCancellation, d.voice.echoCancellation),
-      noiseSuppression: bool(voice.noiseSuppression, d.voice.noiseSuppression),
+      // versões antigas guardavam ligado/desligado: ligado vira o filtro inteligente
+      noiseSuppression:
+        voice.noiseSuppression === true ? "ai" : voice.noiseSuppression === false ? "off" : oneOf(voice.noiseSuppression, ["ai", "standard", "off"], d.voice.noiseSuppression),
       autoGainControl: bool(voice.autoGainControl, d.voice.autoGainControl),
       inputMode: oneOf(voice.inputMode, ["voice", "ptt"], d.voice.inputMode),
       pttKey: pttKey,

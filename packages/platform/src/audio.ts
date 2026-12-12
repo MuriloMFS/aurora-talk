@@ -3,6 +3,8 @@
  * (iguais no WebView2 e no Chrome), por isso serve às duas implementações da PlatformPort.
  */
 
+import { createNoiseFilter, createVoiceAudioContext, type NoiseFilterNode, type NoiseSuppression } from "./noise-filter";
+
 /** Como a voz deve soar (vem das configurações da pessoa). */
 export interface VoiceSettings {
   /** "default" = o padrão do sistema. */
@@ -13,7 +15,8 @@ export interface VoiceSettings {
   /** Volume de quem fala na sala em % (0–100). */
   outputVolume: number;
   echoCancellation: boolean;
-  noiseSuppression: boolean;
+  /** "ai": filtro inteligente (GTCRN); "standard": o do navegador/sistema; "off": nenhum. */
+  noiseSuppression: NoiseSuppression;
   autoGainControl: boolean;
 }
 
@@ -23,7 +26,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   inputVolume: 100,
   outputVolume: 100,
   echoCancellation: true,
-  noiseSuppression: true,
+  noiseSuppression: "ai",
   autoGainControl: true,
 };
 
@@ -42,7 +45,8 @@ export function captureConstraints(settings: VoiceSettings): MediaTrackConstrain
   return {
     ...(settings.inputDeviceId !== "default" && { deviceId: { ideal: settings.inputDeviceId } }),
     echoCancellation: settings.echoCancellation,
-    noiseSuppression: settings.noiseSuppression,
+    // com o filtro inteligente, o do navegador fica desligado (os dois juntos abafam a voz)
+    noiseSuppression: settings.noiseSuppression === "standard",
     autoGainControl: settings.autoGainControl,
   };
 }
@@ -110,7 +114,8 @@ export interface MicrophoneTest {
 /** Abre o microfone escolhido, com o processamento e o volume escolhidos, para medir (e ouvir). */
 export async function startMicrophoneTest(settings: VoiceSettings): Promise<MicrophoneTest> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: captureConstraints(settings) });
-  const context = new AudioContext() as SinkAudioContext;
+  // 48 kHz: a mesma taxa do filtro inteligente, para o teste soar como a sala vai ouvir
+  const context = createVoiceAudioContext() as SinkAudioContext;
   if (settings.outputDeviceId !== "default") await context.setSinkId?.(settings.outputDeviceId).catch(() => undefined);
   const source = context.createMediaStreamSource(stream);
   const gain = context.createGain();
@@ -119,7 +124,10 @@ export async function startMicrophoneTest(settings: VoiceSettings): Promise<Micr
   analyser.fftSize = 1024;
   const monitor = context.createGain();
   monitor.gain.value = 0;
-  source.connect(gain);
+  let filter: NoiseFilterNode | null = null;
+  if (settings.noiseSuppression === "ai") filter = await createNoiseFilter(context).catch(() => null);
+  if (filter) source.connect(filter.node).connect(gain);
+  else source.connect(gain);
   gain.connect(analyser);
   gain.connect(monitor).connect(context.destination);
   if (context.state === "suspended") await context.resume().catch(() => undefined);
@@ -138,6 +146,7 @@ export async function startMicrophoneTest(settings: VoiceSettings): Promise<Micr
       if (stopped) return;
       stopped = true;
       stream.getTracks().forEach((t) => t.stop());
+      filter?.destroy();
       void context.close().catch(() => undefined);
     },
   };

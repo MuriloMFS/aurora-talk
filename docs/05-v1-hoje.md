@@ -189,6 +189,12 @@
   - A sala acaba sozinha no prazo (2 h por padrão, até 8 h) ou depois de 10 min vazia. O cartão no Discord mostra quem está e, no fim, "encerrada".
   - Link `aurora://`: o app instalado abre a sala por cima do Aurora (no Linux, abre no navegador até o motor nativo ter câmera e chat).
   - Segurança: código de 128 bits, credencial de convidado só para aquela sala, até 25 pessoas, limites por IP e por pessoa do Discord, CSP própria da página.
+- **1.19.0** — **supressão de ruído inteligente** e transmissão de tela melhor na sala ([medição](spikes/supressao-de-ruido.md)):
+  - Supressão de ruído com a rede neural GTCRN, no próprio computador. Tira teclado, cliques e ventilador sem abafar a voz. Vem ligada no perfil "Isolar a voz".
+  - Em "Escolher cada ajuste": inteligente, padrão do sistema ou desligada. No Linux, a inteligente ainda usa a padrão.
+  - Na sala temporária: chave na antessala e botão na barra da chamada.
+  - Sala pelo navegador: antes do seletor do navegador, o mesmo diálogo do app (tela inteira, janela ou **uma aba**, qualidade e som), com textos certos para cada navegador. No Firefox e no Safari, que têm o seletor próprio e não levam som, o diálogo avisa.
+  - Segurança das salas: quem foi tirado e reconecta sai de novo; sala recriada depois do fim é fechada; nomes no cartão do Discord viram texto literal.
 
 ## O que fica para depois (ordem sugerida)
 escolha de microfone/fone · DMs e amigos · anexos e prévia de links · cargos e permissões (pacote `permissions` do doc 03) · lista virtualizada para canais grandes · servidor hospedado (VPS) com HTTPS · depois, o restante do roadmap.

@@ -18,6 +18,7 @@ const TYPES: Record<string, string> = {
   ".woff": "font/woff",
   ".txt": "text/plain; charset=utf-8",
   ".webmanifest": "application/manifest+json",
+  ".wasm": "application/wasm", // supressão de ruído (filtro em WebAssembly)
 };
 
 /** Só nomes simples (sem "..", barras invertidas, nulos): o caminho resolvido tem de ficar dentro da pasta. */
@@ -76,7 +77,7 @@ export function registerRoomPage(app: FastifyInstance, roomDir: string, mediaUrl
   const headers: Record<string, string> = {
     "Content-Security-Policy": [
       "default-src 'self'",
-      "script-src 'self'",
+      "script-src 'self' 'wasm-unsafe-eval'", // supressão de ruído: o filtro roda em WebAssembly
       "style-src 'self'",
       "img-src 'self' data: blob:",
       "media-src 'self' blob:",

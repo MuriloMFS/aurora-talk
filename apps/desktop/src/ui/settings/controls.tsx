@@ -120,12 +120,14 @@ export function SelectField({
   value,
   options,
   hint,
+  disabled,
   onChange,
 }: {
   label: string;
   value: string;
   options: { value: string; label: string }[];
   hint?: string;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -137,7 +139,7 @@ export function SelectField({
       <label htmlFor={id} className="field__label">
         {label}
       </label>
-      <select id={id} className="input settings-select" value={known ? value : "default"} aria-describedby={hint ? hintId : undefined} onChange={(event) => onChange(event.target.value)}>
+      <select id={id} className="input settings-select" value={known ? value : "default"} disabled={disabled} aria-describedby={hint ? hintId : undefined} onChange={(event) => onChange(event.target.value)}>
         {options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}

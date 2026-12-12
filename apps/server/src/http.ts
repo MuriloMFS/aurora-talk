@@ -69,7 +69,7 @@ import { registerUpdateRoutes } from "./updates.ts";
 import { HttpError } from "./errors.ts";
 import { livekitRoomMedia, registerRoomRoutes, type RoomMedia } from "./rooms.ts";
 
-export const SERVER_VERSION = "1.18.0";
+export const SERVER_VERSION = "1.19.0";
 
 export { HttpError };
 

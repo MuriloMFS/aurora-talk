@@ -47,10 +47,18 @@ describe("preferências deste aparelho", () => {
   });
 
   it("perfil de entrada decide o processamento de voz", () => {
-    const custom = { ...DEFAULT_SETTINGS.voice, profile: "custom" as const, echoCancellation: true, noiseSuppression: false, autoGainControl: false };
-    expect(effectiveProcessing({ ...custom, profile: "isolation" })).toEqual({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
-    expect(effectiveProcessing({ ...custom, profile: "studio" })).toEqual({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
-    expect(effectiveProcessing(custom)).toEqual({ echoCancellation: true, noiseSuppression: false, autoGainControl: false });
+    const custom = { ...DEFAULT_SETTINGS.voice, profile: "custom" as const, echoCancellation: true, noiseSuppression: "standard" as const, autoGainControl: false };
+    expect(effectiveProcessing({ ...custom, profile: "isolation" })).toEqual({ echoCancellation: true, noiseSuppression: "ai", autoGainControl: true });
+    expect(effectiveProcessing({ ...custom, profile: "studio" })).toEqual({ echoCancellation: false, noiseSuppression: "off", autoGainControl: false });
+    expect(effectiveProcessing(custom)).toEqual({ echoCancellation: true, noiseSuppression: "standard", autoGainControl: false });
+  });
+
+  it("supressão de ruído: ligado de versões antigas vira o filtro inteligente; desligado continua desligado", () => {
+    const voice = (noiseSuppression: unknown) => sanitizeSettings({ voice: { ...DEFAULT_SETTINGS.voice, noiseSuppression } }).voice.noiseSuppression;
+    expect(voice(true)).toBe("ai");
+    expect(voice(false)).toBe("off");
+    expect(voice("standard")).toBe("standard");
+    expect(voice("krisp")).toBe("ai");
   });
 
   it("store: salva, avisa quem escuta e ignora mudança que não muda nada", () => {

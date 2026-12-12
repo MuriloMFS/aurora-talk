@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
+  AudioWaveform,
   Copy,
   Crown,
   Lock,
@@ -20,16 +21,16 @@ import {
 } from "lucide-react";
 import { LIMITS, type TempRoomEndReason, type TempRoomInfo, type TempRoomJoinResponse } from "@aurora/schema";
 import {
-  DEFAULT_SCREEN_SHARE_OPTIONS,
   DEFAULT_VOICE_SETTINGS,
   MEDIA_CHAT_MAX,
   canShareScreen,
-  classifyScreenShareError,
   createMediaEngine,
+  createPlatform,
   listAudioDevices,
   listCameras,
   startCameraPreview,
   startMicrophoneTest,
+  supportsNoiseFilter,
   type AudioDevice,
   type CameraDevice,
   type CameraFeed,
@@ -39,9 +40,12 @@ import {
   type MediaEngine,
   type MediaParticipant,
   type MicrophoneTest,
+  type PlatformInfo,
   type ScreenShare,
   type VoiceConnectionState,
+  type VoiceSettings,
 } from "@aurora/platform";
+import { ScreenShareDialog, type ShareEnvironment } from "../ui/ScreenShareDialog";
 import { ApiClient, ApiError } from "../net/api";
 import { avatarIndex, initials } from "../messages";
 import { appendChat, codeFromPath, durationText, endedText, gridColumns, hostKeyFromHash, remainingText, stageLayout } from "./room-view";
@@ -49,6 +53,14 @@ import { appendChat, codeFromPath, durationText, endedText, gridColumns, hostKey
 const ICON = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
 const ICON_SM = { size: 16, strokeWidth: 1.75, "aria-hidden": true } as const;
 const NAME_KEY = "aurora.sala.nome";
+const NOISE_KEY = "aurora.sala.ruido";
+
+/** Voz na sala: o microfone escolhido e, ligada, a supressão de ruído inteligente (senão, a básica do navegador). */
+const roomVoice = (micId: string, noise: boolean): VoiceSettings => ({
+  ...DEFAULT_VOICE_SETTINGS,
+  inputDeviceId: micId,
+  noiseSuppression: noise && supportsNoiseFilter() ? "ai" : "standard",
+});
 /** Servidor da sala: o próprio endereço da página (navegador) ou o servidor do app (dentro do Aurora). */
 const ApiContext = createContext<ApiClient>(new ApiClient(window.location.origin));
 
@@ -316,6 +328,7 @@ interface Devices {
   camOn: boolean;
   micId: string;
   camId: string;
+  noise: boolean;
 }
 
 /** O motor da chamada é criado na antessala (no clique) e entregue à sala pelo módulo. */
@@ -330,6 +343,8 @@ function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: 
   const [cams, setCams] = useState<CameraDevice[]>([]);
   const [micId, setMicId] = useState("default");
   const [camId, setCamId] = useState("");
+  const [noise, setNoise] = useState(() => storage.get(NOISE_KEY) !== "0");
+  const noiseHintId = useId();
   const [level, setLevel] = useState(0);
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -354,7 +369,7 @@ function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: 
     let test: MicrophoneTest | null = null;
     let frame = 0;
     let cancelled = false;
-    void startMicrophoneTest({ ...DEFAULT_VOICE_SETTINGS, inputDeviceId: micId })
+    void startMicrophoneTest(roomVoice(micId, noise))
       .then(async (started) => {
         if (cancelled) return started.stop();
         test = started;
@@ -378,7 +393,7 @@ function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: 
       cancelAnimationFrame(frame);
       test?.stop();
     };
-  }, [micOn, micId]);
+  }, [micOn, micId, noise]);
 
   // prévia da câmera
   useEffect(() => {
@@ -425,7 +440,8 @@ function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: 
     try {
       const join = await api.joinRoom(code, clean, hostKey ?? undefined);
       const engine = await createMediaEngine();
-      pendingEngine = { engine, devices: { micOn, camOn, micId, camId } };
+      storage.set(NOISE_KEY, noise ? "1" : "0");
+      pendingEngine = { engine, devices: { micOn, camOn, micId, camId, noise } };
       onJoined(join);
     } catch (caught) {
       setError(joinErrorText(caught));
@@ -541,6 +557,20 @@ function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: 
                 </select>
               </div>
             )}
+            {supportsNoiseFilter() && (
+              <label className="switch-row">
+                <span className="switch-row__icon" aria-hidden="true">
+                  <AudioWaveform {...ICON} />
+                </span>
+                <span className="choice__text">
+                  <span className="choice__title">Supressão de ruído</span>
+                  <span id={noiseHintId} className="choice__hint">
+                    {noise ? "Tira teclado, ventilador e barulhos de fundo da sua voz." : "Desligada: só o filtro básico do navegador."}
+                  </span>
+                </span>
+                <input type="checkbox" role="switch" className="switch" aria-describedby={noiseHintId} checked={noise} onChange={(e) => setNoise(e.target.checked)} />
+              </label>
+            )}
             {error && (
               <p className="form-error" role="alert">
                 {error}
@@ -580,6 +610,10 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
   const [panel, setPanel] = useState<Panel>(() => (window.matchMedia?.("(min-width: 1100px)").matches ? "chat" : null));
   const [micOn, setMicOn] = useState(pendingEngine?.devices.micOn ?? false);
   const [camOn, setCamOn] = useState(false);
+  const [micId] = useState(pendingEngine?.devices.micId ?? "default");
+  const [noiseOn, setNoiseOn] = useState(pendingEngine?.devices.noise ?? storage.get(NOISE_KEY) !== "0");
+  const [shareDialog, setShareDialog] = useState(false);
+  const [shareSetup, setShareSetup] = useState<{ environment: ShareEnvironment; systemAudio: PlatformInfo["systemAudio"] }>({ environment: "browser", systemAudio: "picker" });
   const [notice, setNotice] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -587,6 +621,18 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
   const panelRef = useRef<Panel>(panel);
   panelRef.current = panel;
   const host = join.me.host;
+
+  // dentro do app instalado o diálogo fala do Windows e o som vem pelo app; no navegador, pelo seletor dele
+  useEffect(() => {
+    let alive = true;
+    void createPlatform()
+      .then((platform) => platform.getInfo())
+      .then((info) => alive && setShareSetup({ environment: info.kind === "browser" ? "browser" : "app", systemAudio: info.systemAudio }))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     const pending = pendingEngine;
@@ -612,7 +658,7 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
             },
             onEnded: (reason) => alive && onEnd(reason),
           },
-          { muted: !(devices?.micOn ?? false), deafened: false, voice: { ...DEFAULT_VOICE_SETTINGS, inputDeviceId: devices?.micId ?? "default" } },
+          { muted: !(devices?.micOn ?? false), deafened: false, voice: roomVoice(devices?.micId ?? "default", devices?.noise ?? noiseOn) },
         );
         if (devices?.camOn) {
           await engine.setCameraEnabled(true, devices.camId);
@@ -665,24 +711,24 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
       }
     }, "Não deu para ligar a câmera.");
   const sharing = shares.some((s) => s.local);
-  const toggleShare = () =>
+  // Compartilhar: primeiro o nosso diálogo (o que mostrar, qualidade, som), depois o seletor do navegador
+  const toggleShare = () => {
+    if (sharing) return void act(async () => engine()?.stopScreenShare(), "Não deu para parar de compartilhar. Tente de novo.");
+    setShareDialog(true);
+  };
+  const startShare = async (options: Parameters<MediaEngine["startScreenShare"]>[0]) => {
+    const current = engine();
+    if (!current) throw Object.assign(new Error("A chamada ainda está conectando."), { name: "NotSupportedError" });
+    return current.startScreenShare(options);
+  };
+  const toggleNoise = () =>
     act(async () => {
-      if (sharing) return engine()?.stopScreenShare();
-      try {
-        const result = await engine()?.startScreenShare(DEFAULT_SCREEN_SHARE_OPTIONS);
-        if (result?.audio === "failed") setNotice("Sua tela está no ar, mas sem o som do computador.");
-      } catch (error) {
-        const kind = classifyScreenShareError(error);
-        if (kind === "cancelled") return;
-        const text =
-          kind === "blocked"
-            ? "O sistema bloqueou a captura da tela. Libere o navegador nas configurações de privacidade e tente de novo."
-            : kind === "busy"
-              ? "Não deu para capturar essa tela agora. Feche o que estiver usando a tela e tente de novo."
-              : "Não deu para compartilhar a tela. Tente de novo.";
-        throw Object.assign(new Error(text), { name: "MediaUnavailableError" });
-      }
-    }, "Não deu para compartilhar a tela.");
+      const next = !noiseOn;
+      await engine()?.applyVoiceSettings(roomVoice(micId, next));
+      setNoiseOn(next);
+      storage.set(NOISE_KEY, next ? "1" : "0");
+      setNotice(next ? "Supressão de ruído ligada." : "Supressão de ruído desligada: só o filtro básico do navegador.");
+    }, "Não deu para mudar a supressão de ruído. Tente de novo.");
   const leave = async () => {
     await engine()?.leave();
     onEnd("left");
@@ -803,6 +849,11 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
         <button type="button" className={`sala-control${camOn ? "" : " sala-control--off"}`} aria-pressed={!camOn} aria-label={camOn ? "Desligar câmera" : "Ligar câmera"} title={camOn ? "Desligar câmera" : "Ligar câmera"} onClick={() => void toggleCam()}>
           {camOn ? <Video {...ICON} /> : <VideoOff {...ICON} />}
         </button>
+        {supportsNoiseFilter() && (
+          <button type="button" className={`sala-control${noiseOn ? "" : " sala-control--off"}`} aria-pressed={noiseOn} aria-label={noiseOn ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={noiseOn ? "Supressão de ruído ligada" : "Supressão de ruído desligada"} onClick={() => void toggleNoise()}>
+            <AudioWaveform {...ICON} />
+          </button>
+        )}
         {canShareScreen() && (
           <button type="button" className={`sala-control${sharing ? " sala-control--active" : ""}`} aria-pressed={sharing} aria-label={sharing ? "Parar de compartilhar a tela" : "Compartilhar a tela"} title={sharing ? "Parar de compartilhar" : "Compartilhar a tela"} onClick={() => void toggleShare()}>
             {sharing ? <ScreenShareOff {...ICON} /> : <MonitorUp {...ICON} />}
@@ -820,6 +871,15 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
           <PhoneOff {...ICON} />
         </button>
       </nav>
+      {shareDialog && (
+        <ScreenShareDialog
+          environment={shareSetup.environment}
+          systemAudioMode={shareSetup.systemAudio}
+          onStart={startShare}
+          onStarted={(result) => result.audio === "failed" && setNotice("Sua tela está no ar, mas sem o som do computador.")}
+          onClose={() => setShareDialog(false)}
+        />
+      )}
     </div>
   );
 }

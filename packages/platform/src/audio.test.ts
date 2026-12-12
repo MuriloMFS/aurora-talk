@@ -3,8 +3,10 @@ import { DEFAULT_VOICE_SETTINGS, captureConstraints, deviceLabel, levelFromSampl
 
 describe("áudio: microfone e alto-falante", () => {
   it("dispositivo padrão não força ID; um escolhido é preferido, sem travar se sumir", () => {
-    expect(captureConstraints(DEFAULT_VOICE_SETTINGS)).toEqual({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
-    const chosen = captureConstraints({ ...DEFAULT_VOICE_SETTINGS, inputDeviceId: "abc", noiseSuppression: false });
+    // padrão = filtro inteligente: o do navegador fica desligado para não abafar a voz duas vezes
+    expect(captureConstraints(DEFAULT_VOICE_SETTINGS)).toEqual({ echoCancellation: true, noiseSuppression: false, autoGainControl: true });
+    expect(captureConstraints({ ...DEFAULT_VOICE_SETTINGS, noiseSuppression: "standard" }).noiseSuppression).toBe(true);
+    const chosen = captureConstraints({ ...DEFAULT_VOICE_SETTINGS, inputDeviceId: "abc", noiseSuppression: "off" });
     expect(chosen).toEqual({ deviceId: { ideal: "abc" }, echoCancellation: true, noiseSuppression: false, autoGainControl: true });
   });
 

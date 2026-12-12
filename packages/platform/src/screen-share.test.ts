@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SCREEN_SHARE_PROFILES, canExcludeOwnAudio, classifyScreenShareError, displayMediaOptions } from "./screen-share";
+import { SCREEN_SHARE_PROFILES, canExcludeOwnAudio, classifyScreenShareError, displayMediaOptions, pickerSharesAudio, screenPicker } from "./screen-share";
 
 const domError = (name: string, message = "") => Object.assign(new Error(message), { name });
 
@@ -66,5 +66,22 @@ describe("classifyScreenShareError", () => {
     expect(classifyScreenShareError(domError("NotSupportedError"))).toBe("unsupported");
     expect(classifyScreenShareError(new Error("timeout"))).toBe("unknown");
     expect(classifyScreenShareError(null)).toBe("unknown");
+  });
+});
+
+describe("seletor de tela por navegador", () => {
+  it("reconhece Firefox, Safari e Chromium (Edge e Chrome)", () => {
+    expect(screenPicker("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0")).toBe("firefox");
+    expect(screenPicker("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")).toBe("safari");
+    expect(screenPicker("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0")).toBe("chromium");
+    expect(screenPicker("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36")).toBe("chromium");
+    expect(pickerSharesAudio("firefox")).toBe(false);
+    expect(pickerSharesAudio("chromium")).toBe(true);
+  });
+
+  it("aba do navegador abre no seletor completo, sem a própria aba", () => {
+    const options = displayMediaOptions({ surface: "browser", quality: "standard" });
+    expect(options.video).toMatchObject({ displaySurface: "browser" });
+    expect(options).toMatchObject({ selfBrowserSurface: "exclude", preferCurrentTab: false, monitorTypeSurfaces: "include" });
   });
 });

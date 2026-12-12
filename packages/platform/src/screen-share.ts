@@ -4,8 +4,11 @@
  * redesenhado nem dispensado pela página. Aqui decidimos o que pedir a ele.
  */
 
-/** O que a pessoa quer mostrar. Vira dica para o seletor do sistema abrir na aba certa. */
-export type ScreenShareSurface = "monitor" | "window";
+/**
+ * O que a pessoa quer mostrar. Vira dica para o seletor do sistema abrir na aba certa.
+ * "browser" (uma aba) só existe no navegador: é o jeito mais simples de levar o som junto (vídeo, música).
+ */
+export type ScreenShareSurface = "monitor" | "window" | "browser";
 
 export type ScreenShareQuality = "light" | "standard" | "smooth";
 
@@ -84,6 +87,8 @@ export function displayMediaOptions(
     surfaceSwitching: "include",
     // "Uma janela": o seletor nem mostra a aba de telas.
     monitorTypeSurfaces: surface === "window" ? "exclude" : "include",
+    // Abre no seletor completo (abas, janelas, telas), não em "compartilhar esta aba".
+    preferCurrentTab: false,
   };
 }
 
@@ -104,3 +109,19 @@ export function classifyScreenShareError(error: unknown): ScreenShareFailure {
 export function canShareScreen(): boolean {
   return typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === "function";
 }
+
+/**
+ * Qual seletor de tela o navegador mostra. Só o Chromium (Chrome, Edge, WebView2) segue as dicas
+ * (abrir em "janela" ou "aba", levar o som). O Firefox tem o seletor dele e não transmite som;
+ * o Safari só oferece tela ou janela, sem som.
+ */
+export type ScreenPicker = "chromium" | "firefox" | "safari";
+
+export function screenPicker(userAgent: string = globalThis.navigator?.userAgent ?? ""): ScreenPicker {
+  if (/Firefox\//.test(userAgent)) return "firefox";
+  if (/Safari\//.test(userAgent) && !/Chrom(e|ium)\/|Edg\//.test(userAgent)) return "safari";
+  return "chromium";
+}
+
+/** O seletor deste navegador consegue levar o som junto? */
+export const pickerSharesAudio = (picker: ScreenPicker): boolean => picker === "chromium";

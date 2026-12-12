@@ -576,6 +576,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
+.share-surfaces--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .share-surface {
   display: flex;
   flex-direction: column;
@@ -626,6 +629,12 @@
   width: 60%;
   height: 70%;
   box-shadow: inset 0 var(--space-3) 0 0 var(--bg-hover);
+}
+/* uma aba: janela de navegador com a faixa das abas em cima */
+.share-surface__preview--browser .share-surface__frame {
+  width: 80%;
+  height: 80%;
+  box-shadow: inset 0 var(--space-2) 0 0 var(--bg-hover), inset 0 var(--space-4) 0 0 var(--bg-sidebar);
 }
 .share-surface:has(input:checked) .share-surface__frame {
   border-color: var(--accent);
@@ -724,6 +733,10 @@
   .share-surfaces,
   .share-qualities {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* empilhados: ilustração mais baixa para caber tudo sem rolar tanto */
+  .share-surface__preview {
+    aspect-ratio: 4 / 1;
   }
 }
 @media (forced-colors: active) {

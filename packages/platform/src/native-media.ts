@@ -14,7 +14,8 @@ const nativeVoice = (voice: VoiceSettings) => ({
   inputDeviceId: voice.inputDeviceId,
   outputDeviceId: voice.outputDeviceId,
   echoCancellation: voice.echoCancellation,
-  noiseSuppression: voice.noiseSuppression,
+  // o motor nativo (Linux) ainda não tem o filtro inteligente: "ai" usa a supressão do WebRTC
+  noiseSuppression: voice.noiseSuppression !== "off",
   autoGainControl: voice.autoGainControl,
 });
 
