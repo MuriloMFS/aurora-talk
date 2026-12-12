@@ -34,6 +34,9 @@ class FakeMedia implements RoomMedia {
     this.removed.push(identity);
     this.rooms.set(room, list.filter((p) => p.identity !== identity));
   }
+  async liveRooms(prefix: string) {
+    return [...this.rooms.keys()].filter((name) => name.startsWith(prefix));
+  }
   async mute(room: string, identity: string) {
     if (!(this.rooms.get(room) ?? []).some((p) => p.identity === identity)) throw new Error("not found");
     this.muted.push(identity);
@@ -220,6 +223,30 @@ describe("salas temporárias: convidados e anfitrião", () => {
     expect(media.removed).toContain(target);
     expect((await call("POST", `/api/rooms/${created.room.code}/participants/${target}/remove`, { host: created.hostKey })).status).toBe(404);
     expect((await call("POST", `/api/rooms/${created.room.code}/participants/..%2F..%2Fx/remove`, { host: created.hostKey })).status).toBe(404);
+  });
+
+  it("quem foi tirado e reconecta com a credencial antiga sai de novo na varredura", async () => {
+    occupy(created.room.code, 2);
+    const target = "convidado-0000000000000001";
+    expect((await call("POST", `/api/rooms/${created.room.code}/participants/${target}/remove`, { host: created.hostKey })).status).toBe(204);
+    // reconecta (a credencial ainda vale): o LiveKit deixaria entrar
+    const room = `aurora-sala-${created.room.code}`;
+    media.rooms.set(room, [...(media.rooms.get(room) ?? []), { identity: target, name: "Volta" }]);
+    media.removed.length = 0;
+    await sweep();
+    expect(media.removed).toEqual([target]);
+    expect((media.rooms.get(room) ?? []).map((p) => p.identity)).not.toContain(target);
+  });
+
+  it("sala de mídia recriada depois do fim é fechada na varredura", async () => {
+    expect((await call("POST", `/api/rooms/${created.room.code}/end`, { host: created.hostKey })).status).toBe(200);
+    const room = `aurora-sala-${created.room.code}`;
+    media.rooms.set(room, [{ identity: "convidado-00000000000000ff", name: "Fantasma" }]); // reconectou com credencial antiga
+    media.rooms.set("canal-de-voz-qualquer", [{ identity: "u1", name: "Outro" }]); // salas de voz normais não são tocadas
+    await sweep();
+    expect(media.rooms.has(room)).toBe(false);
+    expect(media.rooms.has("canal-de-voz-qualquer")).toBe(true);
+    media.rooms.delete("canal-de-voz-qualquer");
   });
 
   it("anfitrião encerra: todos saem, ninguém mais entra, o bot vê 'encerrada'", async () => {

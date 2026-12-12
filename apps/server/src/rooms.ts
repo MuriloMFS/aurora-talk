@@ -32,6 +32,8 @@ export interface RoomMedia {
   remove(room: string, identity: string): Promise<void>;
   /** Silencia o microfone publicado (a pessoa pode religar; para impedir, tire da sala). */
   mute(room: string, identity: string): Promise<void>;
+  /** Nomes das salas de mídia que existem agora e começam com `prefix`. */
+  liveRooms(prefix: string): Promise<string[]>;
 }
 
 export function livekitRoomMedia(apiUrl: string, apiKey: string, apiSecret: string): RoomMedia {
@@ -54,6 +56,9 @@ export function livekitRoomMedia(apiUrl: string, apiKey: string, apiSecret: stri
     },
     async remove(room, identity) {
       await service.removeParticipant(room, identity);
+    },
+    async liveRooms(prefix) {
+      return (await service.listRooms()).map((room) => room.name).filter((name) => name.startsWith(prefix));
     },
     async mute(room, identity) {
       const participant = await service.getParticipant(room, identity);
@@ -95,7 +100,8 @@ export const TEMP_ROOM_SWEEP_MS = 30_000;
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest();
 const sameSecret = (given: string, expectedHash: Buffer) => timingSafeEqual(sha256(given), expectedHash);
-const mediaRoom = (code: string) => `aurora-sala-${code}`;
+const MEDIA_PREFIX = "aurora-sala-";
+const mediaRoom = (code: string) => `${MEDIA_PREFIX}${code}`;
 
 /** Nome de convidado: sem caracteres de controle nem invisíveis, espaços juntados. */
 export function cleanGuestName(raw: string): string {
@@ -127,8 +133,14 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
   const botKeyHash = deps.botKey ? sha256(deps.botKey) : null;
   const joinLimiter = new RateLimiter(deps.joinLimit ?? 20, 60_000);
   const lookupLimiter = new RateLimiter(60, 60_000);
-  const botLimiter = new RateLimiter(60, 60_000);
+  // o bot acompanha várias salas ao mesmo tempo (uma lista a cada 30 s + criações): folga maior
+  const botLimiter = new RateLimiter(300, 60_000);
   const hostLimiter = new RateLimiter(deps.hostLimit ?? 30, 60_000);
+  /**
+   * Quem o anfitrião tirou, por sala. A credencial do LiveKit não tem como ser revogada: quem foi
+   * tirado ainda poderia reconectar com ela, então a varredura tira de novo (identidade é fixa no token).
+   */
+  const kicked = new Map<string, Set<string>>();
   const limit = (limiter: RateLimiter, key: string) => {
     if (!limiter.allow(key)) throw new HttpError(429, "rate_limited", "Muitas tentativas seguidas. Espere um minuto e tente de novo.");
   };
@@ -178,6 +190,7 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
     ...(forBot && { discord: { guildId: room.discordGuildId, channelId: room.discordChannelId, messageId: room.discordMessageId } }),
   });
   const end = async (room: TempRoomRow, reason: TempRoomEndReason) => {
+    kicked.delete(room.code);
     if (store.endTempRoom(room.code, reason, now())) await media?.close(mediaRoom(room.code));
   };
   const publicBase = (request: FastifyRequest) => `${request.protocol}://${request.host}`;
@@ -311,6 +324,11 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
       } catch {
         throw new HttpError(404, "participant_not_found", "Essa pessoa não está mais na sala.");
       }
+      if (action === "remove") {
+        const set = kicked.get(room.code) ?? new Set<string>();
+        set.add(identity);
+        kicked.set(room.code, set);
+      }
       return reply.status(204).send();
     };
   app.post("/api/rooms/:code/participants/:identity/remove", participantAction("remove"));
@@ -335,8 +353,20 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
         } catch {
           continue; // LiveKit fora do ar: não dá para afirmar que está vazia
         }
+        const out = kicked.get(room.code);
+        if (out) {
+          for (const person of people.filter((p) => out.has(p.identity))) await media.remove(mediaRoom(room.code), person.identity).catch(() => undefined);
+          people = people.filter((p) => !out.has(p.identity));
+        }
         if (people.length > 0) store.touchTempRoom(room.code, at);
         else if (at - room.lastActiveAt >= LIMITS.tempRoomEmptyMinutes * 60_000) await end(room, "empty");
+      }
+      // Sala de mídia sem sala aberta: alguém reconectou com uma credencial ainda válida depois do fim
+      // (o LiveKit recria a sala ao entrar). Fecha de novo.
+      if (media) {
+        const open = new Set(store.openTempRooms().map((room) => mediaRoom(room.code)));
+        const live = await Promise.resolve().then(() => media.liveRooms(MEDIA_PREFIX)).catch(() => [] as string[]);
+        for (const name of live) if (!open.has(name)) await media.close(name);
       }
       store.purgeTempRooms(at - KEEP_ENDED_MS);
     } finally {
