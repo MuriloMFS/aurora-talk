@@ -3,11 +3,13 @@ import { QUIET, SPEAKING_POLL_MS, nextSpeaking, receiverLevel, sameSet, type Spe
 import { DEFAULT_VOICE_SETTINGS, captureConstraints, type VoiceSettings } from "./audio";
 import { MicrophoneProcessor } from "./gain-processor";
 import { supportsNoiseFilter } from "./noise-filter";
-import { MEDIA_CHAT_MAX, type CameraFeed, type MediaCredentials, type MediaEngine, type MediaEngineEvents, type MediaParticipant, type PlatformInfo, type PlatformPort, type ScreenShare, type SystemAudioCapture, type VoiceConnectionState } from "./index";
+import { MEDIA_CHAT_MAX, MEDIA_SOUND_PATTERN, type CameraFeed, type MediaCredentials, type MediaEngine, type MediaEngineEvents, type MediaParticipant, type PlatformInfo, type PlatformPort, type ScreenShare, type SystemAudioCapture, type VoiceConnectionState } from "./index";
 import { parseChatPayload } from "./camera";
 
 /** Tópico do canal de dados usado pelo chat da sala. */
 const CHAT_TOPIC = "aurora-chat";
+/** Tópico da mesa de sons: só o identificador do som. */
+const SOUND_TOPIC = "aurora-som";
 
 const isHost = (participant: Participant): boolean => {
   try {
@@ -89,7 +91,7 @@ export class LiveKitMediaEngine implements MediaEngine {
   private readonly remoteShares = new Map<string, VideoTrack>();
   /** Câmeras remotas por identidade. */
   private readonly remoteCameras = new Map<string, VideoTrack>();
-  readonly supports = { camera: true, chat: true };
+  readonly supports = { camera: true, chat: true, soundboard: true };
   /** Som do computador capturado pelo app (transmissão em andamento). */
   private systemAudio: SystemAudioCapture | null = null;
   /** Dispositivos, volumes e processamento escolhidos nas configurações. */
@@ -163,6 +165,11 @@ export class LiveKitMediaEngine implements MediaEngine {
       room.on(event, () => this.emitParticipants());
     }
     room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      if (topic === SOUND_TOPIC && participant) {
+        const sound = parseSoundPayload(payload);
+        if (sound) events.onSound?.({ sound, identity: participant.identity, name: participant.name || participant.identity, local: false });
+        return;
+      }
       if (topic !== CHAT_TOPIC || !participant) return;
       const message = parseChatPayload(payload, MEDIA_CHAT_MAX);
       if (!message) return;
@@ -170,7 +177,16 @@ export class LiveKitMediaEngine implements MediaEngine {
     });
     room.on(RoomEvent.Disconnected, (reason) => {
       if (this.room !== room) return; // saída pedida (leave): não é "fim"
-      const ended = reason === DisconnectReason.PARTICIPANT_REMOVED ? "removed" : reason === DisconnectReason.ROOM_DELETED ? "room_closed" : reason === DisconnectReason.CLIENT_INITIATED ? null : "lost";
+      const ended =
+        reason === DisconnectReason.PARTICIPANT_REMOVED
+          ? "removed"
+          : reason === DisconnectReason.ROOM_DELETED
+            ? "room_closed"
+            : reason === DisconnectReason.DUPLICATE_IDENTITY
+              ? "replaced"
+              : reason === DisconnectReason.CLIENT_INITIATED
+                ? null
+                : "lost";
       if (ended) events.onEnded?.(ended);
     });
     // Minha tela começou/parou (inclusive pelo botão "Parar de compartilhar" do sistema).
@@ -497,6 +513,15 @@ export class LiveKitMediaEngine implements MediaEngine {
     this.events?.onChatMessage?.({ id, identity: me.identity, name: me.name || me.identity, text: clean, at: Date.now(), local: true });
   }
 
+  async sendSound(sound: string): Promise<void> {
+    const room = this.room;
+    if (!room) throw new Error("Entre na sala para tocar um som.");
+    if (!MEDIA_SOUND_PATTERN.test(sound)) throw new Error("Som desconhecido.");
+    await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ sound })), { reliable: true, topic: SOUND_TOPIC });
+    const me = room.localParticipant;
+    this.events?.onSound?.({ sound, identity: me.identity, name: me.name || me.identity, local: true });
+  }
+
   private emitCameras(): void {
     const room = this.room;
     if (!room || !this.events?.onCamerasChange) return;
@@ -538,5 +563,16 @@ export class LiveKitMediaEngine implements MediaEngine {
       element.remove();
       this.audioElements.delete(element);
     }
+  }
+}
+
+/** Som da mesa vindo de outra pessoa: só `{ sound }` com um identificador curto; o resto é ignorado. */
+export function parseSoundPayload(payload: Uint8Array): string | null {
+  if (payload.byteLength > 200) return null;
+  try {
+    const data = JSON.parse(new TextDecoder().decode(payload)) as { sound?: unknown };
+    return typeof data?.sound === "string" && MEDIA_SOUND_PATTERN.test(data.sound) ? data.sound : null;
+  } catch {
+    return null;
   }
 }

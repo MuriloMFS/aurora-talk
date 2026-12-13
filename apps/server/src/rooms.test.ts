@@ -62,6 +62,7 @@ async function call<T = unknown>(method: string, path: string, opts: { bot?: str
 const create = (body: Record<string, unknown> = {}) =>
   call<TempRoomCreated>("POST", "/api/rooms", { bot: BOT_KEY, body: { creator: { discordId: "111", name: "Murilo" }, ...body } });
 const join = (code: string, name: string, hostKey?: string) => call<TempRoomJoinResponse>("POST", `/api/rooms/${code}/join`, { body: { name, ...(hostKey && { hostKey }) } });
+const join2 = (code: string, name: string, extra: { hostKey?: string; seat?: string }) => call<TempRoomJoinResponse>("POST", `/api/rooms/${code}/join`, { body: { name, ...extra } });
 const decodeJwt = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString("utf8")) as Record<string, any>;
 const sweep = () => (app as unknown as { sweepRooms: () => Promise<void> }).sweepRooms();
 /** Põe alguém "dentro" da sala de mídia falsa. */
@@ -236,6 +237,51 @@ describe("salas temporárias: convidados e anfitrião", () => {
     await sweep();
     expect(media.removed).toEqual([target]);
     expect((media.rooms.get(room) ?? []).map((p) => p.identity)).not.toContain(target);
+  });
+
+  it("nome do servidor do Discord vai para a sala, limpo", async () => {
+    const res = await create({ creator: { discordId: "778", name: "Zé" }, discord: { guildId: "1", guildName: " Servidor\u200b dos\n  Amigos " } });
+    expect(res.data.room.guildName).toBe("Servidor dos Amigos");
+    expect((await call<TempRoomInfo>("GET", `/api/rooms/${res.data.room.code}`)).data.guildName).toBe("Servidor dos Amigos");
+    expect((await create({ creator: { discordId: "779", name: "Zé" } })).data.room.guildName).toBeNull();
+  });
+
+  it("mesma vaga = mesma identidade (recarregar não deixa fantasma); vagas diferentes não colidem", async () => {
+    const seat = "vaga-do-navegador-0123456789";
+    const a = await join2(created.room.code, "Ana", { seat });
+    const b = await join2(created.room.code, "Ana de novo", { seat });
+    const c = await join2(created.room.code, "Beto", { seat: "outra-vaga-0123456789abcdef" });
+    expect(a.status).toBe(200);
+    expect(b.data.me.identity).toBe(a.data.me.identity);
+    expect(c.data.me.identity).not.toBe(a.data.me.identity);
+    expect(a.data.me.identity).toMatch(/^convidado-[a-f0-9]{16}$/);
+    // a mesma vaga em outra sala dá outra identidade (não dá para seguir alguém entre salas)
+    const other = await create({ creator: { discordId: "777", name: "Zé" } });
+    expect((await join2(other.data.room.code, "Ana", { seat })).data.me.identity).not.toBe(a.data.me.identity);
+    // vaga com caracteres estranhos é recusada
+    expect((await join2(created.room.code, "Ana", { seat: "../../x" })).status).toBe(400);
+  });
+
+  it("quem foi tirado não entra de novo pela mesma vaga", async () => {
+    const seat = "vaga-de-quem-sai-0123456789";
+    const first = await join2(created.room.code, "Caio", { seat });
+    const room = `aurora-sala-${created.room.code}`;
+    media.rooms.set(room, [{ identity: first.data.me.identity, name: "Caio" }]);
+    expect((await call("POST", `/api/rooms/${created.room.code}/participants/${first.data.me.identity}/remove`, { host: created.hostKey })).status).toBe(204);
+    const again = await join2(created.room.code, "Caio", { seat });
+    expect(again.status).toBe(403);
+    expect((again.data as unknown as { error: { code: string } }).error.code).toBe("removed_from_room");
+  });
+
+  it("link de anfitrião de novo: só o bot, só para quem criou, e abre como anfitrião", async () => {
+    const path = `/api/rooms/${created.room.code}/host-link`;
+    expect((await call("POST", path, { body: { discordId: "700" } })).status).toBe(401);
+    expect((await call("POST", path, { bot: BOT_KEY, body: { discordId: "222" } })).status).toBe(403);
+    const res = await call<{ hostUrl: string }>("POST", path, { bot: BOT_KEY, body: { discordId: "700" } });
+    expect(res.status).toBe(200);
+    expect(res.data.hostUrl).toBe(created.hostUrl);
+    const key = res.data.hostUrl.split("#anfitriao=")[1]!;
+    expect((await join(created.room.code, "Murilo", key)).data.me.host).toBe(true);
   });
 
   it("sala de mídia recriada depois do fim é fechada na varredura", async () => {

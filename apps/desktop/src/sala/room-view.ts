@@ -19,6 +19,44 @@ export function hostKeyFromHash(hash: string): string | null {
   return match?.[1] ?? null;
 }
 
+/** O que este navegador lembra de uma sala: a vaga (mesma pessoa ao recarregar) e o segredo do anfitrião. */
+export interface RoomMemory {
+  seat: string;
+  hostKey?: string;
+  /** Depois disto (ms) a lembrança é jogada fora: nenhuma sala dura mais que 8 h. */
+  until: number;
+}
+
+const MEMORY_PREFIX = "aurora.sala.memoria.";
+const MEMORY_MS = 9 * 60 * 60_000;
+
+/** Lê (e cria se faltar) a lembrança da sala; apaga as vencidas de outras salas. */
+export function roomMemory(store: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">, code: string, now: number, randomSeat: () => string, hostKey?: string | null): RoomMemory {
+  for (let i = store.length - 1; i >= 0; i--) {
+    const key = store.key(i);
+    if (!key?.startsWith(MEMORY_PREFIX) || key === MEMORY_PREFIX + code) continue;
+    let until = 0;
+    try {
+      until = (JSON.parse(store.getItem(key) ?? "null") as RoomMemory | null)?.until ?? 0;
+    } catch {
+      /* lixo: apaga */
+    }
+    if (until < now) store.removeItem(key);
+  }
+  let saved: RoomMemory | null = null;
+  try {
+    saved = JSON.parse(store.getItem(MEMORY_PREFIX + code) ?? "null") as RoomMemory | null;
+  } catch {
+    saved = null;
+  }
+  const valid = saved && typeof saved.seat === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(saved.seat) && saved.until >= now ? saved : null;
+  const memory: RoomMemory = { seat: valid?.seat ?? randomSeat(), until: valid?.until ?? now + MEMORY_MS };
+  const key = hostKey ?? valid?.hostKey;
+  if (key) memory.hostKey = key;
+  store.setItem(MEMORY_PREFIX + code, JSON.stringify(memory));
+  return memory;
+}
+
 /** "termina em 1 h 05 min", "termina em 4 min", "termina em instantes". */
 export function remainingText(expiresAt: number, now: number): string {
   const minutes = Math.ceil((expiresAt - now) / 60_000);
@@ -49,6 +87,8 @@ export function endedText(reason: TempRoomEndReason | MediaEndReason | "left" | 
       return { title: "A sala acabou", text: "O tempo da sala terminou. Peça um link novo no Discord com o /aurora." };
     case "empty":
       return { title: "A sala acabou", text: "Ela ficou vazia por um tempo e fechou sozinha. Peça um link novo no Discord com o /aurora." };
+    case "replaced":
+      return { title: "Você abriu a sala em outro lugar", text: "A sala continua na outra aba ou no app. Para voltar aqui, entre de novo pelo mesmo link." };
     case "lost":
       return { title: "A conexão caiu", text: "Confira a sua internet e entre de novo pelo mesmo link." };
     default:
@@ -70,29 +110,69 @@ export interface Tile {
 }
 
 export interface StageLayout {
-  /** Tela em destaque (a primeira compartilhada; as outras viram blocos na faixa). */
+  /** Tela em destaque (a fixada, ou a primeira compartilhada; as outras viram blocos na faixa). */
   focus: ScreenShare | null;
+  /** Pessoa fixada em destaque (no lugar da tela). */
+  focusTile: Tile | null;
   otherShares: ScreenShare[];
   tiles: Tile[];
 }
 
-/** Como montar o palco: tela compartilhada em destaque; pessoas em grade (eu primeiro, depois na ordem de chegada). */
-export function stageLayout(participants: readonly MediaParticipant[], cameras: readonly CameraFeed[], shares: readonly ScreenShare[], speaking: ReadonlySet<string>, pinned: string | null = null): StageLayout {
+/** O que está fixado: a tela de alguém ou a própria pessoa. */
+export type Pin = { kind: "share" | "person"; identity: string } | null;
+
+/**
+ * Como montar o palco: pessoa fixada em destaque; senão tela compartilhada em destaque;
+ * senão todo mundo em grade (eu primeiro, depois na ordem de chegada).
+ */
+export function stageLayout(participants: readonly MediaParticipant[], cameras: readonly CameraFeed[], shares: readonly ScreenShare[], speaking: ReadonlySet<string>, pin: Pin = null): StageLayout {
   const ordered = [...participants].sort((a, b) => Number(b.local) - Number(a.local));
-  const tiles = ordered.map((participant) => ({
+  const all = ordered.map((participant) => ({
     participant,
     camera: cameras.find((c) => c.identity === participant.identity) ?? null,
     speaking: speaking.has(participant.identity),
   }));
   // a tela de outra pessoa vem antes da minha (a minha eu já estou vendo)
   const sorted = [...shares].sort((a, b) => Number(a.local) - Number(b.local));
-  const focus = sorted.find((s) => s.identity === pinned) ?? sorted[0] ?? null;
-  return { focus, otherShares: sorted.filter((s) => s !== focus), tiles };
+  const pinnedTile = pin?.kind === "person" ? all.find((t) => t.participant.identity === pin.identity) ?? null : null;
+  if (pinnedTile) return { focus: null, focusTile: pinnedTile, otherShares: sorted, tiles: all.filter((t) => t !== pinnedTile) };
+  const focus = (pin?.kind === "share" ? sorted.find((s) => s.identity === pin.identity) : undefined) ?? sorted[0] ?? null;
+  return { focus, focusTile: null, otherShares: sorted.filter((s) => s !== focus), tiles: all };
 }
 
-/** Grade com colunas suficientes para ficar o mais quadrada possível (1 → 1, 2 → 2, 5 → 3, 10 → 4). */
-export function gridColumns(count: number): number {
-  return Math.max(1, Math.ceil(Math.sqrt(count)));
+/** Fixação que ainda vale: some quando a pessoa sai ou a tela fixada para. */
+export function livePin(pin: Pin, participants: readonly MediaParticipant[], shares: readonly ScreenShare[]): Pin {
+  if (!pin) return null;
+  const alive = pin.kind === "person" ? participants.some((p) => p.identity === pin.identity) : shares.some((s) => s.identity === pin.identity);
+  return alive ? pin : null;
+}
+
+export interface GridFit {
+  columns: number;
+  tileWidth: number;
+  tileHeight: number;
+}
+
+/**
+ * Maior bloco que cabe na área: testa cada número de colunas e fica com o de maior área,
+ * mantendo a proporção (16:9, ou 3:4 em tela de pé). Assim a grade nunca passa por baixo dos botões.
+ */
+export function fitGrid(count: number, width: number, height: number, gap: number, aspect: number): GridFit {
+  const n = Math.max(1, count);
+  let best: GridFit = { columns: 1, tileWidth: 0, tileHeight: 0 };
+  for (let columns = 1; columns <= n; columns++) {
+    const rows = Math.ceil(n / columns);
+    let w = (width - gap * (columns - 1)) / columns;
+    let h = w / aspect;
+    const maxH = (height - gap * (rows - 1)) / rows;
+    if (h > maxH) {
+      h = maxH;
+      w = h * aspect;
+    }
+    if (w <= 0 || h <= 0) continue;
+    if (w * h > best.tileWidth * best.tileHeight) best = { columns, tileWidth: Math.floor(w), tileHeight: Math.floor(h) };
+  }
+  return best;
 }
 
 /**

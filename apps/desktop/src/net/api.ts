@@ -49,8 +49,8 @@ export class ApiClient {
   room(code: string) {
     return this.request<TempRoomInfo>("GET", `/api/rooms/${encodeURIComponent(code)}`);
   }
-  joinRoom(code: string, name: string, hostKey?: string) {
-    return this.request<TempRoomJoinResponse>("POST", `/api/rooms/${encodeURIComponent(code)}/join`, { name, ...(hostKey ? { hostKey } : {}) });
+  joinRoom(code: string, name: string, hostKey?: string, seat?: string) {
+    return this.request<TempRoomJoinResponse>("POST", `/api/rooms/${encodeURIComponent(code)}/join`, { name, ...(hostKey ? { hostKey } : {}), ...(seat ? { seat } : {}) });
   }
   endRoom(code: string, hostKey: string) {
     return this.request<TempRoomInfo>("POST", `/api/rooms/${encodeURIComponent(code)}/end`, undefined, { "X-Room-Host-Key": hostKey });

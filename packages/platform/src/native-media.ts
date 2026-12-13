@@ -82,12 +82,15 @@ export class NativeMediaEngine implements MediaEngine {
 
   async stopScreenShare(): Promise<void> {}
   /** Câmera e chat de sala chegam ao motor nativo junto com o vídeo (fases L3/L4 do docs/13). */
-  readonly supports = { camera: false, chat: false };
+  readonly supports = { camera: false, chat: false, soundboard: false };
   async setCameraEnabled(): Promise<void> {
     throw new MediaUnavailableError("A câmera ainda não funciona no app para Linux. Use a sala pelo navegador para ligar a câmera.");
   }
   async sendChat(): Promise<void> {
     throw new MediaUnavailableError("O chat da sala ainda não funciona no app para Linux. Use a sala pelo navegador para escrever.");
+  }
+  async sendSound(): Promise<void> {
+    throw new MediaUnavailableError("A mesa de sons ainda não funciona no app para Linux. Use a sala pelo navegador para tocar sons.");
   }
 }
 

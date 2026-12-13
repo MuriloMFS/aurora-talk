@@ -19,3 +19,16 @@ describe("chat da sala: o que chega de outra pessoa", () => {
     expect(parseChatPayload(new Uint8Array([0xff, 0xfe, 0x00]), 100)).toBeNull();
   });
 });
+
+describe("som da mesa", () => {
+  it("aceita só { sound } com identificador curto em minúsculas", async () => {
+    const { parseSoundPayload } = await import("./livekit-media");
+    const enc = (v: unknown) => new TextEncoder().encode(typeof v === "string" ? v : JSON.stringify(v));
+    expect(parseSoundPayload(enc({ sound: "pato" }))).toBe("pato");
+    expect(parseSoundPayload(enc({ sound: "../x" }))).toBeNull();
+    expect(parseSoundPayload(enc({ sound: "A".repeat(3) }))).toBeNull();
+    expect(parseSoundPayload(enc({ sound: 1 }))).toBeNull();
+    expect(parseSoundPayload(enc("{lixo"))).toBeNull();
+    expect(parseSoundPayload(enc({ sound: "pato", x: "y".repeat(300) }))).toBeNull();
+  });
+});

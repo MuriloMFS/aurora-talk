@@ -199,6 +199,11 @@
   - Indicativo de fala medido no próprio aparelho: acende em ~150 ms (antes ~530 ms, vindo do servidor). Vale na sala e no app do Windows.
   - Sala: som ao entrar (para todos) e ao sair (só para quem sai); botão de tela cheia na tela compartilhada; botão "Conhecer o Aurora" para a página inicial; botões da chamada preenchidos, sem contorno serrilhado.
   - Sala no Firefox e no Safari: em vez do interruptor de som travado, aviso com "Copiar link da sala" e "Abrir no app".
+- **1.21.0** — **sala com controles de verdade** e mesa de sons:
+  - Grade que sempre cabe acima dos botões (maior bloco possível, 16:9 ou 3:4 no celular); menu ⋮ por pessoa: fixar em destaque (só para quem fixou), e para o anfitrião silenciar para todos e tirar da sala.
+  - Anfitrião sem atrito: botão "Sou o anfitrião" no cartão do bot (link só para quem criou), acesso lembrado no navegador enquanto a sala existe. Quem foi tirado não volta pelo mesmo navegador; recarregar a página não deixa "fantasma" (mesma vaga = mesma pessoa).
+  - Mesa de sons com 8 sons originais sintetizados na hora (nada de arquivos de outros apps); só o identificador viaja pelo canal de dados, com espera de 1,5 s por pessoa e volume próprio.
+  - Aviso discreto acima dos botões (some sozinho), logo da Aurora no lugar do quadrado colorido, e o cabeçalho mostra quem criou e de qual servidor do Discord veio.
 
 ## O que fica para depois (ordem sugerida)
 escolha de microfone/fone · DMs e amigos · anexos e prévia de links · cargos e permissões (pacote `permissions` do doc 03) · lista virtualizada para canais grandes · servidor hospedado (VPS) com HTTPS · depois, o restante do roadmap.

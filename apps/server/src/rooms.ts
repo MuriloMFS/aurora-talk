@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
@@ -7,6 +7,7 @@ import {
   type IceServer,
   type TempRoomCreated,
   type TempRoomEndReason,
+  type TempRoomHostLink,
   type TempRoomInfo,
   type TempRoomJoinResponse,
   type TempRoomParticipant,
@@ -104,13 +105,13 @@ const MEDIA_PREFIX = "aurora-sala-";
 const mediaRoom = (code: string) => `${MEDIA_PREFIX}${code}`;
 
 /** Nome de convidado: sem caracteres de controle nem invisíveis, espaços juntados. */
-export function cleanGuestName(raw: string): string {
+export function cleanGuestName(raw: string, max: number = LIMITS.tempRoomGuestNameMax): string {
   return raw
     .normalize("NFC")
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, LIMITS.tempRoomGuestNameMax)
+    .slice(0, max)
     .trim();
 }
 
@@ -118,13 +119,15 @@ const createBody = z.object({
   title: z.string().max(200).optional(),
   durationMinutes: z.number().int().optional(),
   creator: z.object({ discordId: z.string().regex(/^\d{1,20}$/, "ID do Discord inválido."), name: z.string().max(100) }),
-  discord: z.object({ guildId: z.string().regex(/^\d{1,20}$/).optional(), channelId: z.string().regex(/^\d{1,20}$/).optional() }).optional(),
+  discord: z.object({ guildId: z.string().regex(/^\d{1,20}$/).optional(), guildName: z.string().max(200).optional(), channelId: z.string().regex(/^\d{1,20}$/).optional() }).optional(),
 });
 const patchBody = z.object({ discordMessageId: z.string().regex(/^\d{1,20}$/, "ID de mensagem inválido.") });
 const joinBody = z.object({
   name: z.string().max(200),
   hostKey: z.string().max(100).optional(),
+  seat: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/, "Vaga inválida.").optional(),
 });
+const hostLinkBody = z.object({ discordId: z.string().regex(/^\d{1,20}$/, "ID do Discord inválido.") });
 const lockBody = z.object({ locked: z.boolean() });
 
 export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { sweep: () => Promise<void> } {
@@ -181,6 +184,7 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
     code: room.code,
     title: room.title,
     creatorName: room.creatorName,
+    guildName: room.discordGuildName,
     createdAt: room.createdAt,
     expiresAt: room.expiresAt,
     endedAt: room.endedAt,
@@ -194,6 +198,11 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
     if (store.endTempRoom(room.code, reason, now())) await media?.close(mediaRoom(room.code));
   };
   const publicBase = (request: FastifyRequest) => `${request.protocol}://${request.host}`;
+  /**
+   * Segredo do anfitrião derivado da chave do bot: o servidor guarda só o hash, mas consegue refazer
+   * o link quando quem criou pede de novo pelo cartão (a mensagem particular do bot some ao recarregar).
+   */
+  const hostKeyFor = (code: string) => (deps.botKey ? createHmac("sha256", deps.botKey).update(`anfitriao:${code}`).digest("base64url") : randomBytes(24).toString("base64url"));
 
   /* ---------- bot ---------- */
   app.post("/api/rooms", async (request, reply): Promise<TempRoomCreated> => {
@@ -206,7 +215,7 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
     const creatorName = cleanGuestName(body.creator.name) || "Alguém do Discord";
     const title = cleanGuestName(body.title ?? "").slice(0, LIMITS.tempRoomTitleMax) || `Sala de ${creatorName}`;
     const code = randomBytes(16).toString("base64url"); // 128 bits: não dá para adivinhar
-    const hostKey = randomBytes(24).toString("base64url");
+    const hostKey = hostKeyFor(code);
     const createdAt = now();
     store.createTempRoom({
       code,
@@ -214,6 +223,8 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
       creatorDiscordId: body.creator.discordId,
       creatorName,
       discordGuildId: body.discord?.guildId ?? null,
+      // mesmo filtro do nome de convidado: sem invisíveis nem quebras de linha
+      discordGuildName: cleanGuestName(body.discord?.guildName ?? "", 100) || null,
       discordChannelId: body.discord?.channelId ?? null,
       hostKeyHash: sha256(hostKey).toString("hex"),
       createdAt,
@@ -222,6 +233,18 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
     const url = `${publicBase(request)}/s/${code}`;
     reply.status(201);
     return { room: await info(findRoom(code), true), url, appUrl: `aurora://s/${code}`, hostUrl: `${url}#anfitriao=${hostKey}`, hostKey };
+  });
+
+  app.post<{ Params: { code: string } }>("/api/rooms/:code/host-link", async (request): Promise<TempRoomHostLink> => {
+    requireBot(request);
+    const { discordId } = hostLinkBody.parse(request.body);
+    const room = findRoom(request.params.code);
+    requireOpen(room);
+    if (room.creatorDiscordId !== discordId) throw new HttpError(403, "not_creator", "Só quem criou a sala recebe o link de anfitrião.");
+    const hostKey = hostKeyFor(room.code);
+    // salas criadas antes deste esquema (ou com outra chave do bot) não têm como refazer o link
+    if (!isHost(room, hostKey)) throw new HttpError(409, "host_link_unavailable", "Não dá para refazer o link desta sala. Use o link que o bot mandou em particular quando ela foi criada.");
+    return { hostUrl: `${publicBase(request)}/s/${room.code}#anfitriao=${hostKey}` };
   });
 
   app.get("/api/rooms", async (request) => {
@@ -267,7 +290,10 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
       throw new HttpError(403, "room_full", `A sala está cheia (${LIMITS.tempRoomParticipantsMax} pessoas). Tente de novo quando alguém sair.`);
     }
     await media.prepare(mediaRoom(room.code), LIMITS.tempRoomParticipantsMax).catch((error) => request.log.warn({ err: error }, "não deu para preparar a sala de mídia"));
-    const identity = `${host ? "anfitriao" : "convidado"}-${randomBytes(8).toString("hex")}`;
+    // a mesma vaga (mesmo navegador) volta com a mesma identidade: o LiveKit troca a conexão antiga
+    const suffix = body.seat ? createHash("sha256").update(`${room.code}:${body.seat}`).digest("hex").slice(0, 16) : randomBytes(8).toString("hex");
+    const identity = `${host ? "anfitriao" : "convidado"}-${suffix}`;
+    if (kicked.get(room.code)?.has(identity)) throw new HttpError(403, "removed_from_room", "Quem criou a sala tirou você. Se foi engano, peça para te deixarem voltar.");
     const ttl = Math.max(60, Math.min(JOIN_TOKEN_MAX_S, Math.floor((room.expiresAt - now()) / 1000)));
     const token = new AccessToken(voice.apiKey, voice.apiSecret, { identity, name, ttl, metadata: JSON.stringify({ host }) });
     token.addGrant({

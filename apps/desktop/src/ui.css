@@ -142,8 +142,8 @@
   flex: none;
   width: var(--tile-size);
   height: var(--tile-size);
-  border-radius: var(--radius-lg);
-  background: var(--brand-gradient);
+  /* a marca já tem os cantos arredondados no desenho */
+  background: url("./assets/aurora-mark.svg") center / contain no-repeat;
 }
 .auth__title {
   margin: 0;

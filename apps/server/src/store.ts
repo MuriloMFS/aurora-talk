@@ -191,6 +191,7 @@ export interface TempRoomRow {
   creatorDiscordId: string;
   creatorName: string;
   discordGuildId: string | null;
+  discordGuildName: string | null;
   discordChannelId: string | null;
   discordMessageId: string | null;
   hostKeyHash: string;
@@ -202,11 +203,11 @@ export interface TempRoomRow {
   locked: boolean;
 }
 interface TempRoomSql {
-  code: string; title: string; creator_discord_id: string; creator_name: string; discord_guild_id: string | null; discord_channel_id: string | null; discord_message_id: string | null;
+  code: string; title: string; creator_discord_id: string; creator_name: string; discord_guild_id: string | null; discord_guild_name: string | null; discord_channel_id: string | null; discord_message_id: string | null;
   host_key_hash: string; created_at: number; expires_at: number; last_active_at: number; ended_at: number | null; end_reason: string | null; locked: number;
 }
 const tempRoomFromSql = (r: TempRoomSql): TempRoomRow => ({
-  code: r.code, title: r.title, creatorDiscordId: r.creator_discord_id, creatorName: r.creator_name, discordGuildId: r.discord_guild_id, discordChannelId: r.discord_channel_id, discordMessageId: r.discord_message_id,
+  code: r.code, title: r.title, creatorDiscordId: r.creator_discord_id, creatorName: r.creator_name, discordGuildId: r.discord_guild_id, discordGuildName: r.discord_guild_name, discordChannelId: r.discord_channel_id, discordMessageId: r.discord_message_id,
   hostKeyHash: r.host_key_hash, createdAt: r.created_at, expiresAt: r.expires_at, lastActiveAt: r.last_active_at, endedAt: r.ended_at, endReason: r.end_reason, locked: r.locked === 1,
 });
 
@@ -392,14 +393,17 @@ export class Store {
         created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_active_at INTEGER NOT NULL,
         ended_at INTEGER, end_reason TEXT, locked INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS temp_rooms_open ON temp_rooms(ended_at, expires_at);`);
+    // 1.21: nome do servidor do Discord, mostrado na sala
+    const roomColumns = this.all<{ name: string }>("PRAGMA table_info(temp_rooms)").map((c) => c.name);
+    if (!roomColumns.includes("discord_guild_name")) this.db.exec("ALTER TABLE temp_rooms ADD COLUMN discord_guild_name TEXT");
   }
 
   /* ---------- salas temporárias ---------- */
   createTempRoom(room: Omit<TempRoomRow, "discordMessageId" | "lastActiveAt" | "endedAt" | "endReason" | "locked">): void {
     this.run(
-      `INSERT INTO temp_rooms (code, title, creator_discord_id, creator_name, discord_guild_id, discord_channel_id, host_key_hash, created_at, expires_at, last_active_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      room.code, room.title, room.creatorDiscordId, room.creatorName, room.discordGuildId, room.discordChannelId, room.hostKeyHash, room.createdAt, room.expiresAt, room.createdAt,
+      `INSERT INTO temp_rooms (code, title, creator_discord_id, creator_name, discord_guild_id, discord_guild_name, discord_channel_id, host_key_hash, created_at, expires_at, last_active_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      room.code, room.title, room.creatorDiscordId, room.creatorName, room.discordGuildId, room.discordGuildName, room.discordChannelId, room.hostKeyHash, room.createdAt, room.expiresAt, room.createdAt,
     );
   }
 

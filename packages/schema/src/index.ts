@@ -74,7 +74,8 @@ export interface TempRoomCreate {
   /** Minutos (padrão e limites em LIMITS.tempRoom*). */
   durationMinutes?: number;
   creator: { discordId: string; name: string };
-  discord?: { guildId?: string; channelId?: string };
+  /** De onde veio o pedido; o nome do servidor aparece na sala ("Murilo · Servidor X"). */
+  discord?: { guildId?: string; guildName?: string; channelId?: string };
 }
 
 /** O que só o bot (e quem criou) recebe: inclui o segredo do anfitrião. */
@@ -94,6 +95,8 @@ export interface TempRoomInfo {
   code: string;
   title: string;
   creatorName: string;
+  /** Nome do servidor do Discord onde a sala foi criada (null se o bot não mandou). */
+  guildName: string | null;
   createdAt: number;
   expiresAt: number;
   endedAt: number | null;
@@ -108,6 +111,19 @@ export interface TempRoomInfo {
 export interface TempRoomJoin {
   name: string;
   hostKey?: string;
+  /**
+   * Segredo aleatório deste navegador para esta sala (guardado só nele). Mesma vaga = mesma pessoa:
+   * recarregar a página ou abrir outra aba troca a conexão antiga em vez de deixar um "fantasma".
+   */
+  seat?: string;
+}
+
+/** O bot pede de novo o link do anfitrião (botão no cartão), só para quem criou a sala. */
+export interface TempRoomHostLinkRequest {
+  discordId: string;
+}
+export interface TempRoomHostLink {
+  hostUrl: string;
 }
 
 export interface TempRoomJoinResponse {

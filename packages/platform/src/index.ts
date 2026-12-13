@@ -162,8 +162,20 @@ export interface MediaChatMessage {
   local: boolean;
 }
 
+/** Alguém tocou um som da mesa de sons (só o identificador viaja; cada aparelho sintetiza). */
+export interface MediaSoundEvent {
+  sound: string;
+  identity: string;
+  name: string;
+  local: boolean;
+}
+
+/** Identificador de som aceito pelo canal de dados (a lista de sons fica na UI). */
+export const MEDIA_SOUND_PATTERN = /^[a-z]{1,24}$/;
+
 /** Por que a conexão acabou sem a pessoa pedir. */
-export type MediaEndReason = "removed" | "room_closed" | "lost";
+/** "replaced": a mesma pessoa entrou por outra aba ou aparelho e esta conexão caiu. */
+export type MediaEndReason = "removed" | "room_closed" | "replaced" | "lost";
 
 export interface MediaEngineEvents {
   onStateChange(state: VoiceConnectionState): void;
@@ -175,6 +187,7 @@ export interface MediaEngineEvents {
   onParticipantsChange?(participants: MediaParticipant[]): void;
   onCamerasChange?(feeds: CameraFeed[]): void;
   onChatMessage?(message: MediaChatMessage): void;
+  onSound?(event: MediaSoundEvent): void;
   /** Tirado da sala, sala encerrada ou conexão perdida de vez. */
   onEnded?(reason: MediaEndReason): void;
 }
@@ -210,11 +223,13 @@ export interface MediaEngine {
   startScreenShare(options: ScreenShareOptions): Promise<ScreenShareResult>;
   stopScreenShare(): Promise<void>;
   /** O que este motor sabe fazer além da voz (o motor nativo do Linux ainda não tem câmera nem chat). */
-  readonly supports: { camera: boolean; chat: boolean };
+  readonly supports: { camera: boolean; chat: boolean; soundboard: boolean };
   /** Liga ou desliga a câmera (`deviceId` = qual; padrão do sistema se vazio). */
   setCameraEnabled(enabled: boolean, deviceId?: string): Promise<void>;
   /** Manda uma mensagem no chat da sala (até MEDIA_CHAT_MAX caracteres). */
   sendChat(text: string): Promise<void>;
+  /** Toca um som da mesa para todos (MEDIA_SOUND_PATTERN); quem manda também recebe `onSound`. */
+  sendSound(sound: string): Promise<void>;
 }
 
 /** Hoje: WebRTC do próprio WebView via LiveKit. Carregado sob demanda (só quem entra em voz baixa o código). */
@@ -274,11 +289,14 @@ export class UnavailableMediaEngine implements MediaEngine {
     throw new MediaUnavailableError(unavailableText());
   }
   async stopScreenShare(): Promise<void> {}
-  readonly supports = { camera: false, chat: false };
+  readonly supports = { camera: false, chat: false, soundboard: false };
   async setCameraEnabled(): Promise<void> {
     throw new MediaUnavailableError(unavailableText());
   }
   async sendChat(): Promise<void> {
+    throw new MediaUnavailableError(unavailableText());
+  }
+  async sendSound(): Promise<void> {
     throw new MediaUnavailableError(unavailableText());
   }
 }

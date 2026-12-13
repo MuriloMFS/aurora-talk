@@ -215,6 +215,8 @@
   --room-lobby-width: 960px;
   --room-preview-max: 560px;
   --room-strip-tile: 200px;
+  --room-menu-width: 220px;
+  --room-soundboard-width: 320px;
   --room-meter-height: 6px;
   /* rótulo sobre vídeo: igual nos dois temas (o fundo é o vídeo); branco sobre preto 60% ≥ 5,7:1 mesmo sobre vídeo branco */
   --video-label-bg: rgb(0 0 0 / 0.6);

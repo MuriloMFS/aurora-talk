@@ -1,6 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   AudioWaveform,
+  Check,
+  CircleAlert,
   Copy,
   Crown,
   Globe,
@@ -13,7 +15,11 @@ import {
   Mic,
   MicOff,
   MonitorUp,
+  MoreVertical,
+  Music,
   PhoneOff,
+  Pin as PinIcon,
+  PinOff,
   ScreenShareOff,
   Send,
   UserMinus,
@@ -50,9 +56,10 @@ import {
 } from "@aurora/platform";
 import { ScreenShareDialog, type ShareEnvironment } from "../ui/ScreenShareDialog";
 import { SoundPlayer } from "../sounds";
+import { SOUNDBOARD, SOUNDBOARD_COOLDOWN_MS, SOUNDBOARD_VOLUME_DEFAULT, isSoundboardId, playSoundboard, soundboardGate } from "../soundboard";
 import { ApiClient, ApiError } from "../net/api";
 import { avatarIndex, initials } from "../messages";
-import { appendChat, codeFromPath, joinSound, durationText, endedText, gridColumns, hostKeyFromHash, remainingText, stageLayout } from "./room-view";
+import { appendChat, codeFromPath, fitGrid, joinSound, livePin, roomMemory, durationText, endedText, hostKeyFromHash, remainingText, stageLayout, type Pin } from "./room-view";
 
 const ICON = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
 const ICON_SM = { size: 16, strokeWidth: 1.75, "aria-hidden": true } as const;
@@ -63,6 +70,7 @@ const ICON_CONTROL = { size: 22, strokeWidth: 2, "aria-hidden": true } as const;
 const roomSounds = new SoundPlayer();
 const NAME_KEY = "aurora.sala.nome";
 const NOISE_KEY = "aurora.sala.ruido";
+const SOUNDBOARD_KEY = "aurora.sala.mesa";
 
 /** Voz na sala: o microfone escolhido e, ligada, a supressão de ruído inteligente (senão, a básica do navegador). */
 const roomVoice = (micId: string, noise: boolean): VoiceSettings => ({
@@ -107,6 +115,17 @@ function deviceErrorText(error: unknown, what: "microfone" | "câmera"): string 
   if (name === "NotFoundError" || name === "OverconstrainedError") return camera ? "Nenhuma câmera encontrada. Conecte uma e tente de novo." : "Nenhum microfone encontrado. Conecte um e tente de novo.";
   if (name === "NotReadableError") return camera ? "A câmera está em uso por outro programa. Feche-o e tente de novo." : "O microfone está em uso por outro programa. Feche-o e tente de novo.";
   return camera ? "Não deu para abrir a câmera. Tente de novo." : "Não deu para abrir o microfone. Tente de novo.";
+}
+
+/** "Criada por Murilo em Servidor X" (sem o servidor quando o bot não mandou). */
+function originText(room: TempRoomInfo): string {
+  return room.guildName ? `${room.creatorName} · ${room.guildName}` : `Criada por ${room.creatorName}`;
+}
+
+/** Vaga aleatória deste navegador (128 bits). */
+function newSeat(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function joinErrorText(error: unknown): string {
@@ -157,17 +176,20 @@ export interface SalaAppProps {
 export function SalaApp({ code: codeProp, apiBase, defaultName, onClose }: SalaAppProps = {}) {
   const code = useMemo(() => codeProp ?? codeFromPath(window.location.pathname), [codeProp]);
   const api = useMemo(() => new ApiClient(apiBase ?? window.location.origin), [apiBase]);
-  const hostKey = useMemo(() => {
+  // vaga e segredo do anfitrião ficam no navegador até a sala acabar: recarregar ou reabrir o link
+  // volta como a mesma pessoa (e como anfitrião, se for)
+  const memory = useMemo(() => {
     if (!code) return null;
     const fromHash = codeProp ? null : hostKeyFromHash(window.location.hash);
-    if (fromHash) {
-      storage.session(`aurora.sala.anfitriao.${code}`, fromHash);
-      // tira o segredo da barra de endereço (captura de tela, histórico compartilhado)
-      window.history.replaceState(null, "", window.location.pathname);
-      return fromHash;
+    // tira o segredo da barra de endereço (captura de tela, histórico compartilhado)
+    if (fromHash) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    try {
+      return roomMemory(window.localStorage, code, Date.now(), newSeat, fromHash);
+    } catch {
+      return { seat: newSeat(), until: 0, ...(fromHash && { hostKey: fromHash }) };
     }
-    return storage.session(`aurora.sala.anfitriao.${code}`);
   }, [code, codeProp]);
+  const hostKey = memory?.hostKey ?? null;
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   // "Abrir no app" do cartão do Discord chega como ?app=1: tenta o app instalado antes de seguir no navegador
   const [handoff, setHandoff] = useState(() => !codeProp && new URLSearchParams(window.location.search).get("app") === "1");
@@ -229,7 +251,7 @@ export function SalaApp({ code: codeProp, apiBase, defaultName, onClose }: SalaA
       );
     }
     case "lobby":
-      return <Lobby room={phase.room} code={code!} hostKey={hostKey} defaultName={defaultName} onClose={onClose} onJoined={(join) => setPhase({ kind: "room", room: join.room, join })} />;
+      return <Lobby room={phase.room} code={code!} hostKey={hostKey} seat={memory?.seat} defaultName={defaultName} onClose={onClose} onJoined={(join) => setPhase({ kind: "room", room: join.room, join })} />;
     case "room":
       return (
         <RoomView
@@ -344,7 +366,7 @@ interface Devices {
 /** O motor da chamada é criado na antessala (no clique) e entregue à sala pelo módulo. */
 let pendingEngine: { engine: MediaEngine; devices: Devices } | null = null;
 
-function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: TempRoomInfo; code: string; hostKey: string | null; defaultName?: string; onClose?: () => void; onJoined: (join: TempRoomJoinResponse) => void }) {
+function Lobby({ room, code, hostKey, seat, defaultName, onClose, onJoined }: { room: TempRoomInfo; code: string; hostKey: string | null; seat?: string; defaultName?: string; onClose?: () => void; onJoined: (join: TempRoomJoinResponse) => void }) {
   const api = useContext(ApiContext);
   const [name, setName] = useState(() => defaultName ?? storage.get(NAME_KEY) ?? "");
   const [micOn, setMicOn] = useState(true);
@@ -448,7 +470,7 @@ function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: 
     setError(null);
     storage.set(NAME_KEY, clean);
     try {
-      const join = await api.joinRoom(code, clean, hostKey ?? undefined);
+      const join = await api.joinRoom(code, clean, hostKey ?? undefined, seat);
       const engine = await createMediaEngine();
       storage.set(NOISE_KEY, noise ? "1" : "0");
       pendingEngine = { engine, devices: { micOn, camOn, micId, camId, noise } };
@@ -513,7 +535,7 @@ function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: 
             {room.title}
           </h1>
           <p className="sala-muted">
-            Criada por {room.creatorName} · {remainingText(room.expiresAt, now)}
+            {originText(room)} · {remainingText(room.expiresAt, now)}
           </p>
           <p className="sala-muted">{whoIsHere}</p>
           {hostKey && (
@@ -627,7 +649,7 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
     const element = focusRef.current;
     if (!element) return;
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-    else void element.requestFullscreen?.().catch(() => setNotice("Este navegador não deixou maximizar. Tente de novo ou use a tecla F11."));
+    else void element.requestFullscreen?.().catch(() => setNotice("Este navegador não deixou maximizar. Tente de novo ou use a tecla F11.", true));
   };
   const [chat, setChat] = useState<MediaChatMessage[]>([]);
   const [unread, setUnread] = useState(0);
@@ -637,9 +659,46 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
   const [micId] = useState(pendingEngine?.devices.micId ?? "default");
   const [noiseOn, setNoiseOn] = useState(pendingEngine?.devices.noise ?? storage.get(NOISE_KEY) !== "0");
   const [shareDialog, setShareDialog] = useState(false);
+  const [soundboardOpen, setSoundboardOpen] = useState(false);
+  const [soundVolume, setSoundVolume] = useState(() => {
+    const saved = Number(storage.get(SOUNDBOARD_KEY));
+    return Number.isFinite(saved) && storage.get(SOUNDBOARD_KEY) !== null ? Math.min(100, Math.max(0, saved)) : SOUNDBOARD_VOLUME_DEFAULT;
+  });
+  const soundVolumeRef = useRef(soundVolume);
+  soundVolumeRef.current = soundVolume;
+  /** Quem tocou o quê agora (o emoji aparece no bloco da pessoa enquanto o som toca). */
+  const [soundBadges, setSoundBadges] = useState<ReadonlyMap<string, string>>(new Map());
+  const heardSounds = useRef(new Map<string, number>());
+  /** Microfone que a chamada diz que eu tenho, e se fui eu que mexi nele agora (para notar o "silenciado pelo anfitrião"). */
+  const localMicRef = useRef<boolean | null>(null);
+  const micIntent = useRef(micOn);
+  /** Até quando um ajuste meu no microfone (ligar/desligar, filtro) ainda pode gerar eventos. */
+  const micBusyUntil = useRef(0);
+  const markMicBusy = () => (micBusyUntil.current = Date.now() + 2000);
+  const sentSounds = useRef(new Map<string, number>());
   const [shareSetup, setShareSetup] = useState<{ environment: ShareEnvironment; systemAudio: PlatformInfo["systemAudio"] }>({ environment: "browser", systemAudio: "picker" });
-  const [notice, setNotice] = useState<string | null>(null);
-  const [pinned, setPinned] = useState<string | null>(null);
+  const [notice, setNoticeState] = useState<{ text: string; error: boolean; id: number } | null>(null);
+  /** Aviso discreto acima dos botões: some sozinho (erro fica mais tempo, e dá para fechar antes). */
+  const setNotice = useCallback((text: string | null, error = false) => setNoticeState(text ? { text, error, id: Date.now() } : null), []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNoticeState(null), notice.error ? 9000 : 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  const [pinState, setPin] = useState<Pin>(null);
+  const [gridArea, setGridArea] = useState<{ width: number; height: number; gap: number } | null>(null);
+  const gridObserver = useRef<ResizeObserver | null>(null);
+  // a área da grade é medida (não o conteúdo): os blocos sempre cabem acima dos botões
+  const gridAreaRef = useCallback((element: HTMLDivElement | null) => {
+    gridObserver.current?.disconnect();
+    if (!element || typeof ResizeObserver === "undefined") return;
+    gridObserver.current = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const gap = parseFloat(getComputedStyle(element).getPropertyValue("--sala-gap")) || 0;
+      setGridArea({ width: entry.contentRect.width, height: entry.contentRect.height, gap });
+    });
+    gridObserver.current.observe(element);
+  }, []);
   const [now, setNow] = useState(Date.now);
   const engineRef = useRef<MediaEngine | null>(null);
   const panelRef = useRef<Panel>(panel);
@@ -678,9 +737,33 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
               const sound = joinSound(seenRef.current, next);
               if (sound) roomSounds.play(sound === "self" ? "voiceConnect" : "userJoin");
               seenRef.current = new Set(next.map((p) => p.identity));
+              const me = next.find((p) => p.local);
+              if (me) {
+                // ligado → desligado sem eu ter mexido: o anfitrião me silenciou
+                if (localMicRef.current === true && !me.microphone && micIntent.current && Date.now() > micBusyUntil.current) {
+                  micIntent.current = false;
+                  setMicOn(false);
+                  setNotice("Quem criou a sala silenciou você. Ligue o microfone quando quiser falar.");
+                }
+                localMicRef.current = me.microphone;
+              }
               setParticipants(next);
             },
             onCamerasChange: (next) => alive && setCameras(next),
+            onSound: ({ sound, identity, local }) => {
+              if (!alive || !isSoundboardId(sound)) return;
+              // quem ouve também segura o excesso (alguém mandando sem parar)
+              if (!local && !soundboardGate(heardSounds.current, identity, Date.now(), SOUNDBOARD_COOLDOWN_MS - 300)) return;
+              playSoundboard(sound, soundVolumeRef.current);
+              const item = SOUNDBOARD.find((s) => s.id === sound)!;
+              setSoundBadges((current) => new Map(current).set(identity, item.emoji));
+              window.setTimeout(() => setSoundBadges((current) => {
+                if (current.get(identity) !== item.emoji) return current;
+                const next = new Map(current);
+                next.delete(identity);
+                return next;
+              }), item.seconds * 1000);
+            },
             onChatMessage: (message) => {
               if (!alive) return;
               setChat((list) => appendChat(list, message));
@@ -700,8 +783,9 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
         }
       } catch (error) {
         if (!alive) return;
-        setNotice(joinErrorText(error));
+        setNotice(joinErrorText(error), true);
         setMicOn(false);
+        micIntent.current = false;
       }
     };
     void connect();
@@ -726,14 +810,23 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
       await task();
     } catch (error) {
       const name = (error as { name?: string } | null)?.name;
-      setNotice(error instanceof ApiError || name === "MediaUnavailableError" ? (error as Error).message : failure);
+      setNotice(error instanceof ApiError || name === "MediaUnavailableError" ? (error as Error).message : failure, true);
     }
   };
   const engine = () => engineRef.current;
   const toggleMic = () =>
     act(async () => {
-      await engine()?.setMuted(micOn);
-      setMicOn(!micOn);
+      markMicBusy();
+      micIntent.current = !micOn;
+      try {
+        await engine()?.setMuted(micOn);
+        setMicOn(!micOn);
+      } catch (error) {
+        micIntent.current = micOn;
+        throw error;
+      } finally {
+        markMicBusy();
+      }
     }, "Não deu para mexer no microfone. Confira se o navegador deixou usar e tente de novo.");
   const toggleCam = () =>
     act(async () => {
@@ -758,7 +851,9 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
   const toggleNoise = () =>
     act(async () => {
       const next = !noiseOn;
+      markMicBusy();
       await engine()?.applyVoiceSettings(roomVoice(micId, next));
+      markMicBusy();
       setNoiseOn(next);
       storage.set(NOISE_KEY, next ? "1" : "0");
       setNotice(next ? "Supressão de ruído ligada." : "Supressão de ruído desligada: só o filtro básico do navegador.");
@@ -774,13 +869,55 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
     if (!window.confirm("Encerrar a sala para todo mundo? Ninguém mais consegue entrar por este link.")) return;
     void hostAction((key) => api.endRoom(code, key), "Não deu para encerrar a sala. Tente de novo.");
   };
+  const playSound = (id: (typeof SOUNDBOARD)[number]["id"]) => {
+    if (!soundboardGate(sentSounds.current, "eu", Date.now())) return setNotice("Calma: espere um instante para tocar outro som.");
+    void act(async () => engine()?.sendSound(id), "O som não foi. Tente de novo.");
+  };
+  const changeSoundVolume = (value: number) => {
+    setSoundVolume(value);
+    storage.set(SOUNDBOARD_KEY, String(value));
+  };
   const copyLink = () =>
     act(async () => {
       await navigator.clipboard.writeText(`${api.baseUrl}/s/${code}`);
-      setNotice("Link copiado. Mande para quem você quer chamar.");
+      setNotice("Link copiado");
     }, "Não deu para copiar. Copie o endereço da barra do navegador.");
 
-  const layout = stageLayout(participants, cameras, shares, speaking, pinned);
+  const pin = livePin(pinState, participants, shares);
+  const layout = stageLayout(participants, cameras, shares, speaking, pin);
+  const pinnedPerson = pin?.kind === "person" ? pin.identity : null;
+  const togglePin = (identity: string) => setPin(pinnedPerson === identity ? null : { kind: "person", identity });
+  const muteForAll = (p: MediaParticipant) => void hostAction((key) => api.roomParticipant(code, key, p.identity, "mute"), "Não deu para silenciar. Tente de novo.");
+  const removeFromRoom = (p: MediaParticipant) => {
+    if (!window.confirm(`Tirar ${p.name} da sala?`)) return;
+    void hostAction((key) => api.roomParticipant(code, key, p.identity, "remove"), "Não deu para tirar essa pessoa. Tente de novo.");
+  };
+  const menuFor = (p: MediaParticipant) => (
+    <PersonMenu participant={p} pinned={pinnedPerson === p.identity} host={host} onPin={() => togglePin(p.identity)} onMute={() => muteForAll(p)} onRemove={() => removeFromRoom(p)} />
+  );
+  // grade de pé (celular) usa blocos 3:4; o resto, 16:9
+  const fit = gridArea ? fitGrid(layout.tiles.length + layout.otherShares.length, gridArea.width, gridArea.height, gridArea.gap, gridArea.width < 600 && gridArea.height > gridArea.width ? 3 / 4 : 16 / 9) : null;
+  const tileOf = ({ participant, camera, speaking: talking }: (typeof layout.tiles)[number]) => (
+    <li key={participant.identity} className={`sala-tile${talking ? " sala-tile--speaking" : ""}`} aria-label={`${participant.name}${participant.local ? " (você)" : ""}${talking ? ", falando" : ""}${participant.microphone ? "" : ", microfone desligado"}`}>
+      {camera ? (
+        <MediaVideo source={camera} className="sala-tile__video" label={`Câmera de ${participant.name}`} mirrored={participant.local} />
+      ) : (
+        <Initials id={participant.identity} name={participant.name} size="xl" speaking={talking} />
+      )}
+      <span className="sala-tile__name">
+        {!participant.microphone && <MicOff {...ICON_SM} className="sala-tile__muted" />}
+        {participant.host && <Crown {...ICON_SM} />}
+        {participant.name}
+        {participant.local && " (você)"}
+      </span>
+      {soundBadges.has(participant.identity) && (
+        <span className="sala-tile__sound" aria-hidden="true">
+          {soundBadges.get(participant.identity)}
+        </span>
+      )}
+      <span className="sala-tile__menu">{menuFor(participant)}</span>
+    </li>
+  );
   const nameOf = (identity: string) => participants.find((p) => p.identity === identity)?.name ?? "Alguém";
   const openPanel = (next: Panel) => {
     setPanel((current) => (current === next ? null : next));
@@ -793,8 +930,8 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
         <span className="auth__logo sala__logo" aria-hidden="true" />
         <div className="sala__heading">
           <h1 className="sala__title">{room.title}</h1>
-          <p className="sala-muted sala-small">
-            {state === "connected" ? remainingText(room.expiresAt, now) : state === "reconnecting" ? "Reconectando…" : state === "connecting" ? "Conectando…" : "Desconectado"}
+          <p className="sala-muted sala-small sala__subtitle">
+            {originText(room)} · {state === "connected" ? remainingText(room.expiresAt, now) : state === "reconnecting" ? "Reconectando…" : state === "connecting" ? "Conectando…" : "Desconectado"}
             {room.locked && " · trancada"}
           </p>
         </div>
@@ -808,14 +945,17 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
         </button>
       </header>
 
-      {notice && (
-        <p className="sala__notice notice" role="status">
-          {notice}
-          <button type="button" className="icon-button icon-button--small" aria-label="Fechar aviso" onClick={() => setNotice(null)}>
-            <X {...ICON_SM} />
-          </button>
-        </p>
-      )}
+      <div className="sala-toast-area" aria-live="polite">
+        {notice && (
+          <p key={notice.id} className={`sala-toast${notice.error ? " sala-toast--error" : ""}`} role={notice.error ? "alert" : "status"}>
+            {notice.error ? <CircleAlert {...ICON_SM} /> : <Check {...ICON_SM} />}
+            <span>{notice.text}</span>
+            <button type="button" className="sala-toast__close" aria-label="Fechar aviso" onClick={() => setNotice(null)}>
+              <X {...ICON_SM} />
+            </button>
+          </p>
+        )}
+      </div>
 
       <main className="sala__stage" aria-label="Chamada">
         {layout.focus ? (
@@ -834,34 +974,47 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
               <MonitorUp {...ICON_SM} /> {layout.focus.local ? "Sua tela" : `Tela de ${nameOf(layout.focus.identity)}`}
             </span>
           </div>
+        ) : layout.focusTile ? (
+          <div className={`sala-focus sala-focus--person${layout.focusTile.speaking ? " sala-tile--speaking" : ""}`}>
+            {layout.focusTile.camera ? (
+              <MediaVideo source={layout.focusTile.camera} className="sala-focus__video" label={`Câmera de ${layout.focusTile.participant.name}`} mirrored={layout.focusTile.participant.local} />
+            ) : (
+              <Initials id={layout.focusTile.participant.identity} name={layout.focusTile.participant.name} size="xl" speaking={layout.focusTile.speaking} />
+            )}
+            <span className="sala-tile__name">
+              <PinIcon {...ICON_SM} />
+              {!layout.focusTile.participant.microphone && <MicOff {...ICON_SM} className="sala-tile__muted" />}
+              {layout.focusTile.participant.name}
+              {layout.focusTile.participant.local && " (você)"}
+            </span>
+            <span className="sala-tile__menu sala-tile__menu--shown">{menuFor(layout.focusTile.participant)}</span>
+          </div>
         ) : null}
-        <ul className={layout.focus ? "sala-strip" : "sala-grid"} style={layout.focus ? undefined : { gridTemplateColumns: `repeat(${gridColumns(layout.tiles.length)}, minmax(0, 1fr))` }} aria-label="Pessoas na chamada">
-          {layout.otherShares.map((share) => (
-            <li key={`tela-${share.identity}`} className="sala-tile">
-              <button type="button" className="sala-tile__button" onClick={() => setPinned(share.identity)} aria-label={`Ver em destaque a tela de ${share.local ? "você" : nameOf(share.identity)}`}>
-                <MediaVideo source={share} className="sala-tile__video" label={`Tela de ${nameOf(share.identity)}`} />
-              </button>
-              <span className="sala-tile__name">
-                <MonitorUp {...ICON_SM} /> {share.local ? "Sua tela" : nameOf(share.identity)}
-              </span>
-            </li>
-          ))}
-          {layout.tiles.map(({ participant, camera, speaking: talking }) => (
-            <li key={participant.identity} className={`sala-tile${talking ? " sala-tile--speaking" : ""}`} aria-label={`${participant.name}${participant.local ? " (você)" : ""}${talking ? ", falando" : ""}${participant.microphone ? "" : ", microfone desligado"}`}>
-              {camera ? (
-                <MediaVideo source={camera} className="sala-tile__video" label={`Câmera de ${participant.name}`} mirrored={participant.local} />
-              ) : (
-                <Initials id={participant.identity} name={participant.name} size="xl" speaking={talking} />
-              )}
-              <span className="sala-tile__name">
-                {!participant.microphone && <MicOff {...ICON_SM} className="sala-tile__muted" />}
-                {participant.host && <Crown {...ICON_SM} />}
-                {participant.name}
-                {participant.local && " (você)"}
-              </span>
-            </li>
-          ))}
-        </ul>
+        {layout.focus || layout.focusTile ? (
+          <ul className="sala-strip" aria-label="Pessoas na chamada">
+            {layout.otherShares.map((share) => (
+              <li key={`tela-${share.identity}`} className="sala-tile">
+                <button type="button" className="sala-tile__button" onClick={() => setPin({ kind: "share", identity: share.identity })} aria-label={`Ver em destaque a tela de ${share.local ? "você" : nameOf(share.identity)}`}>
+                  <MediaVideo source={share} className="sala-tile__video" label={`Tela de ${nameOf(share.identity)}`} />
+                </button>
+                <span className="sala-tile__name">
+                  <MonitorUp {...ICON_SM} /> {share.local ? "Sua tela" : nameOf(share.identity)}
+                </span>
+              </li>
+            ))}
+            {layout.tiles.map(tileOf)}
+          </ul>
+        ) : (
+          <div className="sala-grid-area" ref={gridAreaRef}>
+            <ul
+              className="sala-grid"
+              aria-label="Pessoas na chamada"
+              style={fit ? ({ "--tile-w": `${fit.tileWidth}px`, "--tile-h": `${fit.tileHeight}px`, maxInlineSize: `${fit.columns * fit.tileWidth + (fit.columns - 1) * (gridArea?.gap ?? 0)}px` } as CSSProperties) : undefined}
+            >
+              {layout.tiles.map(tileOf)}
+            </ul>
+          </div>
+        )}
       </main>
 
       {panel && (
@@ -875,18 +1028,7 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
           {panel === "chat" ? (
             <ChatPanel messages={chat} canChat={engineRef.current?.supports.chat ?? true} onSend={(text) => act(async () => engine()?.sendChat(text), "A mensagem não foi. Tente de novo.")} />
           ) : (
-            <PeoplePanel
-              participants={participants}
-              host={host}
-              locked={room.locked}
-              onToggleLock={() => void toggleLock()}
-              onEndForAll={endForAll}
-              onMute={(p) => void hostAction((key) => api.roomParticipant(code, key, p.identity, "mute"), "Não deu para silenciar. Tente de novo.")}
-              onRemove={(p) => {
-                if (!window.confirm(`Tirar ${p.name} da sala?`)) return;
-                void hostAction((key) => api.roomParticipant(code, key, p.identity, "remove"), "Não deu para tirar essa pessoa. Tente de novo.");
-              }}
-            />
+            <PeoplePanel participants={participants} host={host} locked={room.locked} onToggleLock={() => void toggleLock()} onEndForAll={endForAll} menuFor={menuFor} />
           )}
         </aside>
       )}
@@ -907,6 +1049,22 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
           <button type="button" className={`sala-control${sharing ? " sala-control--active" : ""}`} aria-pressed={sharing} aria-label={sharing ? "Parar de compartilhar a tela" : "Compartilhar a tela"} title={sharing ? "Parar de compartilhar" : "Compartilhar a tela"} onClick={() => void toggleShare()}>
             {sharing ? <ScreenShareOff {...ICON_CONTROL} /> : <MonitorUp {...ICON_CONTROL} />}
           </button>
+        )}
+        {(engineRef.current?.supports.soundboard ?? true) && (
+          <span className="sala-soundboard-anchor">
+            <button
+              type="button"
+              className={`sala-control${soundboardOpen ? " sala-control--active" : ""}`}
+              aria-haspopup="dialog"
+              aria-expanded={soundboardOpen}
+              aria-label="Mesa de sons"
+              title="Mesa de sons"
+              onClick={() => setSoundboardOpen((v) => !v)}
+            >
+              <Music {...ICON_CONTROL} />
+            </button>
+            {soundboardOpen && <SoundboardPanel volume={soundVolume} onVolume={changeSoundVolume} onPlay={playSound} onClose={() => setSoundboardOpen(false)} />}
+          </span>
         )}
         <span className="sala__controls-gap" />
         <button type="button" className={`sala-control${panel === "chat" ? " sala-control--active" : ""}`} aria-pressed={panel === "chat"} aria-label={unread ? `Chat, ${unread} mensagens novas` : "Chat"} title="Chat" onClick={() => openPanel("chat")}>
@@ -933,7 +1091,7 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
                 .then(() => true, () => false),
           }}
           onStart={startShare}
-          onStarted={(result) => result.audio === "failed" && setNotice("Sua tela está no ar, mas sem o som do computador.")}
+          onStarted={(result) => result.audio === "failed" && setNotice("Sua tela está no ar, mas sem o som do computador.", true)}
           onClose={() => setShareDialog(false)}
         />
       )}
@@ -1013,19 +1171,18 @@ function PeoplePanel({
   locked,
   onToggleLock,
   onEndForAll,
-  onMute,
-  onRemove,
+  menuFor,
 }: {
   participants: MediaParticipant[];
   host: boolean;
   locked: boolean;
   onToggleLock: () => void;
   onEndForAll: () => void;
-  onMute: (p: MediaParticipant) => void;
-  onRemove: (p: MediaParticipant) => void;
+  menuFor: (p: MediaParticipant) => ReactNode;
 }) {
   return (
     <div className="sala-people">
+      {!host && <p className="sala-muted sala-small sala-people__hint">Para trancar a sala, silenciar ou tirar alguém, entre pelo link de anfitrião que o bot mandou em particular para quem criou a sala.</p>}
       <ul className="sala-people__list">
         {participants.map((p) => (
           <li key={p.identity} className="sala-people__item">
@@ -1036,16 +1193,7 @@ function PeoplePanel({
               {p.host && <span className="sala-badge">anfitrião</span>}
             </span>
             {p.microphone ? <Mic {...ICON_SM} aria-hidden="true" className="sala-muted" /> : <MicOff {...ICON_SM} className="sala-tile__muted" aria-label="microfone desligado" aria-hidden={false} />}
-            {host && !p.local && (
-              <span className="sala-people__actions">
-                <button type="button" className="icon-button icon-button--small" aria-label={`Silenciar ${p.name}`} title="Silenciar" disabled={!p.microphone} onClick={() => onMute(p)}>
-                  <MicOff {...ICON_SM} />
-                </button>
-                <button type="button" className="icon-button icon-button--small icon-button--hangup" aria-label={`Tirar ${p.name} da sala`} title="Tirar da sala" onClick={() => onRemove(p)}>
-                  <UserMinus {...ICON_SM} />
-                </button>
-              </span>
-            )}
+            {menuFor(p)}
           </li>
         ))}
       </ul>
@@ -1061,6 +1209,141 @@ function PeoplePanel({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Menu "mais opções" de uma pessoa: fixar para mim; para o anfitrião, silenciar e tirar da sala. */
+function PersonMenu({ participant, pinned, host, onPin, onMute, onRemove }: { participant: MediaParticipant; pinned: boolean; host: boolean; onPin: () => void; onMute: () => void; onRemove: () => void }) {
+  const [place, setPlace] = useState<CSSProperties | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const open = place !== null;
+  const close = (focusTrigger = false) => {
+    setPlace(null);
+    if (focusTrigger) triggerRef.current?.focus();
+  };
+  useEffect(() => {
+    if (!open) return;
+    listRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!listRef.current?.contains(target) && !triggerRef.current?.contains(target)) setPlace(null);
+    };
+    const onScroll = () => setPlace(null);
+    document.addEventListener("pointerdown", onPointer);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [open]);
+  const toggle = () => {
+    if (open) return close();
+    const r = triggerRef.current!.getBoundingClientRect();
+    // abre para baixo; perto do fim da tela, para cima. Sempre alinhado à direita do botão
+    const below = window.innerHeight - r.bottom > r.top;
+    setPlace({ right: `${Math.max(0, window.innerWidth - r.right)}px`, ...(below ? { top: `${r.bottom}px` } : { bottom: `${window.innerHeight - r.top}px` }) });
+  };
+  const choose = (action: () => void) => {
+    close(true);
+    action();
+  };
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    const list = [...(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+    const index = list.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      list[(index + (event.key === "ArrowDown" ? 1 : -1) + list.length) % list.length]?.focus();
+    } else if (event.key === "Tab") close();
+  };
+  const name = participant.local ? "você" : participant.name;
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="icon-button icon-button--small sala-person-menu__trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Mais opções para ${name}`}
+        title="Mais opções"
+        onClick={toggle}
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
+        <MoreVertical {...ICON_SM} />
+      </button>
+      {open && (
+        <div ref={listRef} className="sala-menu" role="menu" aria-label={`Opções para ${name}`} style={place} onKeyDown={onKeyDown}>
+          <button type="button" role="menuitem" className="sala-menu__item" onClick={() => choose(onPin)}>
+            {pinned ? <PinOff {...ICON_SM} /> : <PinIcon {...ICON_SM} />}
+            <span>{pinned ? "Desafixar" : "Fixar em destaque"}</span>
+          </button>
+          {host && !participant.local && (
+            <>
+              <button type="button" role="menuitem" className="sala-menu__item" disabled={!participant.microphone} onClick={() => choose(onMute)}>
+                <MicOff {...ICON_SM} />
+                <span>{participant.microphone ? "Silenciar para todos" : "Já está sem microfone"}</span>
+              </button>
+              <div className="sala-menu__divider" role="separator" />
+              <button type="button" role="menuitem" className="sala-menu__item sala-menu__item--danger" onClick={() => choose(onRemove)}>
+                <UserMinus {...ICON_SM} />
+                <span>Tirar da sala</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Mesa de sons: toca para todo mundo da sala; o volume é só deste aparelho. */
+function SoundboardPanel({ volume, onVolume, onPlay, onClose }: { volume: number; onVolume: (value: number) => void; onPlay: (id: (typeof SOUNDBOARD)[number]["id"]) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const volumeId = useId();
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>(".sala-soundboard__sound")?.focus();
+    const onPointer = (event: PointerEvent) => {
+      const anchor = ref.current?.parentElement;
+      if (anchor && !anchor.contains(event.target as Node)) onClose();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+      ref.current?.parentElement?.querySelector<HTMLButtonElement>(".sala-control")?.focus();
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+  return (
+    <div ref={ref} className="sala-soundboard" role="dialog" aria-label="Mesa de sons">
+      <p className="sala-soundboard__title">
+        <Music {...ICON_SM} /> Mesa de sons
+      </p>
+      <div className="sala-soundboard__grid">
+        {SOUNDBOARD.map((sound) => (
+          <button key={sound.id} type="button" className="sala-soundboard__sound" title={`Tocar "${sound.label}" para todos`} onClick={() => onPlay(sound.id)}>
+            <span className="sala-soundboard__emoji" aria-hidden="true">
+              {sound.emoji}
+            </span>
+            <span className="sala-soundboard__label">{sound.label}</span>
+          </button>
+        ))}
+      </div>
+      <label className="sala-soundboard__volume" htmlFor={volumeId}>
+        <span className="sala-muted sala-small">Volume para você: {volume}%</span>
+        <input id={volumeId} type="range" min={0} max={100} step={5} value={volume} onChange={(e) => onVolume(Number(e.target.value))} />
+      </label>
     </div>
   );
 }

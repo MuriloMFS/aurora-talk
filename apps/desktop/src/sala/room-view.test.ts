@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CameraFeed, MediaChatMessage, MediaParticipant, ScreenShare } from "@aurora/platform";
-import { appendChat, codeFromDeepLink, joinSound, codeFromPath, durationText, endedText, gridColumns, hostKeyFromHash, remainingText, stageLayout } from "./room-view";
+import { fitGrid, livePin, roomMemory, appendChat, codeFromDeepLink, joinSound, codeFromPath, durationText, endedText, hostKeyFromHash, remainingText, stageLayout } from "./room-view";
 
 const person = (identity: string, local = false): MediaParticipant => ({ identity, name: identity, local, host: false, microphone: true, camera: false, screen: false });
 const feed = (identity: string, local = false) => ({ identity, local, attach: () => () => undefined }) as CameraFeed & ScreenShare;
@@ -54,13 +54,10 @@ describe("sala temporária: lógica da página", () => {
     expect(layout.tiles[2]!.camera?.identity).toBe("c");
     expect(layout.focus?.identity).toBe("b");
     expect(layout.otherShares.map((s) => s.identity)).toEqual(["eu"]);
-    expect(stageLayout([person("eu", true)], [], [feed("eu", true), feed("b")], new Set(), "eu").focus?.identity).toBe("eu"); // fixada
+    expect(stageLayout([person("eu", true)], [], [feed("eu", true), feed("b")], new Set(), { kind: "share", identity: "eu" }).focus?.identity).toBe("eu"); // fixada
     expect(stageLayout([], [], [], new Set()).focus).toBeNull();
   });
 
-  it("grade quase quadrada", () => {
-    expect([1, 2, 4, 5, 9, 10, 25].map(gridColumns)).toEqual([1, 2, 2, 3, 3, 4, 5]);
-  });
 
   it("som de entrada: toca para mim ao entrar e para todos quando chega alguém; saída dos outros fica muda", () => {
     expect(joinSound(null, [person("eu", true), person("ana")])).toBe("self");
@@ -69,5 +66,81 @@ describe("sala temporária: lógica da página", () => {
     expect(joinSound(here, [person("eu", true), person("ana"), person("beto")])).toBe("other");
     expect(joinSound(here, [person("eu", true)])).toBeNull();
     expect(joinSound(here, [person("eu", true), person("ana")])).toBeNull();
+  });
+});
+
+describe("fitGrid", () => {
+  it("3 pessoas numa área larga cabem sem passar da altura", () => {
+    const fit = fitGrid(3, 1500, 760, 16, 16 / 9);
+    const rows = Math.ceil(3 / fit.columns);
+    expect(rows * fit.tileHeight + (rows - 1) * 16).toBeLessThanOrEqual(760);
+    expect(fit.columns * fit.tileWidth + (fit.columns - 1) * 16).toBeLessThanOrEqual(1500);
+    expect(fit.columns).toBe(2);
+  });
+  it("nunca estoura a área, de 1 a 25 pessoas, em várias telas", () => {
+    for (const [w, h] of [[1900, 800], [1280, 600], [800, 900], [390, 640], [600, 300]] as const) {
+      for (let n = 1; n <= 25; n++) {
+        for (const aspect of [16 / 9, 3 / 4]) {
+          const fit = fitGrid(n, w, h, 8, aspect);
+          const rows = Math.ceil(n / fit.columns);
+          expect(fit.columns * fit.tileWidth + (fit.columns - 1) * 8).toBeLessThanOrEqual(w);
+          expect(rows * fit.tileHeight + (rows - 1) * 8).toBeLessThanOrEqual(h);
+          expect(fit.tileWidth).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+  it("1 pessoa ocupa o que der", () => {
+    expect(fitGrid(1, 1600, 900, 16, 16 / 9)).toEqual({ columns: 1, tileWidth: 1600, tileHeight: 900 });
+  });
+});
+
+describe("fixar", () => {
+  const p = (identity: string, local = false) => ({ identity, name: identity, local, microphone: true, host: false }) as never;
+  const share = (identity: string, local = false) => ({ identity, local }) as never;
+  it("pessoa fixada vai para o destaque e a tela vira bloco", () => {
+    const layout = stageLayout([p("eu", true), p("ana"), p("beto")], [], [share("beto")], new Set(), { kind: "person", identity: "ana" });
+    expect(layout.focusTile?.participant.identity).toBe("ana");
+    expect(layout.focus).toBeNull();
+    expect(layout.otherShares).toHaveLength(1);
+    expect(layout.tiles.map((t) => t.participant.identity)).toEqual(["eu", "beto"]);
+  });
+  it("fixação some quando a pessoa sai ou a tela para", () => {
+    expect(livePin({ kind: "person", identity: "ana" }, [p("eu", true)], [])).toBeNull();
+    expect(livePin({ kind: "share", identity: "ana" }, [p("ana")], [])).toBeNull();
+    expect(livePin({ kind: "share", identity: "ana" }, [p("ana")], [share("ana")])).toEqual({ kind: "share", identity: "ana" });
+  });
+});
+
+describe("roomMemory", () => {
+  const fakeStorage = () => {
+    const map = new Map<string, string>();
+    return {
+      map,
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+      removeItem: (k: string) => void map.delete(k),
+      key: (i: number) => [...map.keys()][i] ?? null,
+      get length() {
+        return map.size;
+      },
+    };
+  };
+  const seat = () => "vaga-nova-0123456789abcd";
+  it("guarda a vaga e o segredo; volta igual sem o segredo no link", () => {
+    const store = fakeStorage();
+    const first = roomMemory(store, "SALA", 1000, seat, "segredo-do-anfitriao-123");
+    const again = roomMemory(store, "SALA", 2000, () => "outra-vaga-0123456789abcd");
+    expect(again.seat).toBe(first.seat);
+    expect(again.hostKey).toBe("segredo-do-anfitriao-123");
+  });
+  it("apaga lembranças vencidas de outras salas e ignora lixo", () => {
+    const store = fakeStorage();
+    store.setItem("aurora.sala.memoria.VELHA", JSON.stringify({ seat: "x".repeat(20), until: 5 }));
+    store.setItem("aurora.sala.memoria.SALA", "{lixo");
+    const memory = roomMemory(store, "SALA", 1000, seat);
+    expect(store.map.has("aurora.sala.memoria.VELHA")).toBe(false);
+    expect(memory.seat).toBe(seat());
+    expect(memory.hostKey).toBeUndefined();
   });
 });
