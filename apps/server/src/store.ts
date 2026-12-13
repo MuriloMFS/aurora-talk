@@ -433,6 +433,10 @@ export class Store {
     this.run("UPDATE temp_rooms SET locked = ? WHERE code = ?", locked ? 1 : 0, code);
   }
 
+  setTempRoomExpiry(code: string, expiresAt: number): void {
+    this.run("UPDATE temp_rooms SET expires_at = ? WHERE code = ? AND ended_at IS NULL", expiresAt, code);
+  }
+
   setTempRoomDiscordMessage(code: string, messageId: string): void {
     this.run("UPDATE temp_rooms SET discord_message_id = ? WHERE code = ?", messageId, code);
   }

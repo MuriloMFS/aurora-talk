@@ -58,6 +58,9 @@ export class ApiClient {
   lockRoom(code: string, hostKey: string, locked: boolean) {
     return this.request<TempRoomInfo>("PUT", `/api/rooms/${encodeURIComponent(code)}/lock`, { locked }, { "X-Room-Host-Key": hostKey });
   }
+  extendRoom(code: string, hostKey: string, minutes: number) {
+    return this.request<TempRoomInfo>("POST", `/api/rooms/${encodeURIComponent(code)}/extend`, { minutes }, { "X-Room-Host-Key": hostKey });
+  }
   roomParticipant(code: string, hostKey: string, identity: string, action: "remove" | "mute") {
     return this.request<void>("POST", `/api/rooms/${encodeURIComponent(code)}/participants/${encodeURIComponent(identity)}/${action}`, undefined, { "X-Room-Host-Key": hostKey });
   }

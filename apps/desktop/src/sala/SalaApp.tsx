@@ -3,6 +3,7 @@ import {
   AudioWaveform,
   Check,
   CircleAlert,
+  Clock,
   Copy,
   Crown,
   Globe,
@@ -22,6 +23,8 @@ import {
   PinOff,
   ScreenShareOff,
   Send,
+  Settings2,
+  Volume2,
   UserMinus,
   Users,
   Video,
@@ -40,6 +43,7 @@ import {
   startCameraPreview,
   startMicrophoneTest,
   supportsNoiseFilter,
+  supportsOutputSelection,
   type AudioDevice,
   type CameraDevice,
   type CameraFeed,
@@ -56,7 +60,7 @@ import {
 } from "@aurora/platform";
 import { ScreenShareDialog, type ShareEnvironment } from "../ui/ScreenShareDialog";
 import { SoundPlayer } from "../sounds";
-import { SOUNDBOARD, SOUNDBOARD_COOLDOWN_MS, SOUNDBOARD_VOLUME_DEFAULT, isSoundboardId, playSoundboard, soundboardGate } from "../soundboard";
+import { SOUNDBOARD, SOUNDBOARD_COOLDOWN_MS, SOUNDBOARD_VOLUME_DEFAULT, isSoundboardId, playSoundboard, setSoundboardOutput, soundboardGate } from "../soundboard";
 import { ApiClient, ApiError } from "../net/api";
 import { avatarIndex, initials } from "../messages";
 import { appendChat, codeFromPath, fitGrid, joinSound, livePin, roomMemory, durationText, endedText, hostKeyFromHash, remainingText, stageLayout, type Pin } from "./room-view";
@@ -71,11 +75,13 @@ const roomSounds = new SoundPlayer();
 const NAME_KEY = "aurora.sala.nome";
 const NOISE_KEY = "aurora.sala.ruido";
 const SOUNDBOARD_KEY = "aurora.sala.mesa";
+const SPEAKER_KEY = "aurora.sala.saida";
 
 /** Voz na sala: o microfone escolhido e, ligada, a supressão de ruído inteligente (senão, a básica do navegador). */
-const roomVoice = (micId: string, noise: boolean): VoiceSettings => ({
+const roomVoice = (micId: string, noise: boolean, speakerId = "default"): VoiceSettings => ({
   ...DEFAULT_VOICE_SETTINGS,
   inputDeviceId: micId,
+  outputDeviceId: speakerId,
   noiseSuppression: noise && supportsNoiseFilter() ? "ai" : "standard",
 });
 /** Servidor da sala: o próprio endereço da página (navegador) ou o servidor do app (dentro do Aurora). */
@@ -361,7 +367,17 @@ interface Devices {
   micId: string;
   camId: string;
   noise: boolean;
+  speakerId: string;
 }
+
+/** Saída de som para os sons da sala e da mesa (a chamada usa a mesma, pelo motor). */
+function routeSounds(speakerId: string) {
+  void roomSounds.setOutputDevice(speakerId);
+  setSoundboardOutput(speakerId);
+}
+
+/** Lista de saídas com o "padrão" escrito para qualquer sistema. */
+const systemLabels = (list: AudioDevice[]) => list.map((d) => ({ ...d, label: d.label.replace(/ do Windows/, " do sistema") }));
 
 /** O motor da chamada é criado na antessala (no clique) e entregue à sala pelo módulo. */
 let pendingEngine: { engine: MediaEngine; devices: Devices } | null = null;
@@ -374,6 +390,8 @@ function Lobby({ room, code, hostKey, seat, defaultName, onClose, onJoined }: { 
   const [mics, setMics] = useState<AudioDevice[]>([]);
   const [cams, setCams] = useState<CameraDevice[]>([]);
   const [micId, setMicId] = useState("default");
+  const [speakers, setSpeakers] = useState<AudioDevice[]>([]);
+  const [speakerId, setSpeakerId] = useState(() => storage.get(SPEAKER_KEY) ?? "default");
   const [camId, setCamId] = useState("");
   const [noise, setNoise] = useState(() => storage.get(NOISE_KEY) !== "0");
   const noiseHintId = useId();
@@ -413,7 +431,10 @@ function Lobby({ room, code, hostKey, seat, defaultName, onClose, onJoined }: { 
         tick();
         const devices = await listAudioDevices().catch(() => null);
         // no navegador, a pessoa pode estar no Mac ou no celular: "Padrão do sistema"
-        if (!cancelled && devices) setMics(devices.inputs.map((d) => ({ ...d, label: d.label.replace(/ do Windows/, " do sistema") })));
+        if (!cancelled && devices) {
+          setMics(systemLabels(devices.inputs));
+          setSpeakers(systemLabels(devices.outputs));
+        }
       })
       .catch((caught) => {
         if (cancelled) return;
@@ -473,7 +494,8 @@ function Lobby({ room, code, hostKey, seat, defaultName, onClose, onJoined }: { 
       const join = await api.joinRoom(code, clean, hostKey ?? undefined, seat);
       const engine = await createMediaEngine();
       storage.set(NOISE_KEY, noise ? "1" : "0");
-      pendingEngine = { engine, devices: { micOn, camOn, micId, camId, noise } };
+      storage.set(SPEAKER_KEY, speakerId);
+      pendingEngine = { engine, devices: { micOn, camOn, micId, camId, noise, speakerId } };
       onJoined(join);
     } catch (caught) {
       setError(joinErrorText(caught));
@@ -575,6 +597,9 @@ function Lobby({ room, code, hostKey, seat, defaultName, onClose, onJoined }: { 
                 </select>
               </div>
             )}
+            {supportsOutputSelection() && speakers.length > 1 && (
+              <OutputPicker speakers={speakers} value={speakers.some((s) => s.id === speakerId) ? speakerId : "default"} onChange={setSpeakerId} />
+            )}
             {cams.length > 1 && (
               <div className="field">
                 <label className="field__label" htmlFor={camSelectId}>
@@ -656,7 +681,9 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
   const [panel, setPanel] = useState<Panel>(() => (window.matchMedia?.("(min-width: 1100px)").matches ? "chat" : null));
   const [micOn, setMicOn] = useState(pendingEngine?.devices.micOn ?? false);
   const [camOn, setCamOn] = useState(false);
-  const [micId] = useState(pendingEngine?.devices.micId ?? "default");
+  const [micId, setRoomMicId] = useState(pendingEngine?.devices.micId ?? "default");
+  const [speakerId, setRoomSpeakerId] = useState(pendingEngine?.devices.speakerId ?? storage.get(SPEAKER_KEY) ?? "default");
+  const [audioOpen, setAudioOpen] = useState(false);
   const [noiseOn, setNoiseOn] = useState(pendingEngine?.devices.noise ?? storage.get(NOISE_KEY) !== "0");
   const [shareDialog, setShareDialog] = useState(false);
   const [soundboardOpen, setSoundboardOpen] = useState(false);
@@ -775,8 +802,9 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
               onEnd(reason);
             },
           },
-          { muted: !(devices?.micOn ?? false), deafened: false, voice: roomVoice(devices?.micId ?? "default", devices?.noise ?? noiseOn) },
+          { muted: !(devices?.micOn ?? false), deafened: false, voice: roomVoice(devices?.micId ?? "default", devices?.noise ?? noiseOn, devices?.speakerId ?? speakerId) },
         );
+        routeSounds(devices?.speakerId ?? speakerId);
         if (devices?.camOn) {
           await engine.setCameraEnabled(true, devices.camId);
           if (alive) setCamOn(true);
@@ -803,6 +831,16 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
+  // o anfitrião pode dar mais tempo ou trancar: todo mundo confere a sala de tempos em tempos
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void api
+        .room(code)
+        .then((fresh) => setRoom((current) => (current.expiresAt === fresh.expiresAt && current.locked === fresh.locked ? current : { ...current, expiresAt: fresh.expiresAt, locked: fresh.locked })))
+        .catch(() => undefined);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [api, code]);
 
   const act = async (task: () => Promise<void>, failure: string) => {
     setNotice(null);
@@ -852,7 +890,7 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
     act(async () => {
       const next = !noiseOn;
       markMicBusy();
-      await engine()?.applyVoiceSettings(roomVoice(micId, next));
+      await engine()?.applyVoiceSettings(roomVoice(micId, next, speakerId));
       markMicBusy();
       setNoiseOn(next);
       storage.set(NOISE_KEY, next ? "1" : "0");
@@ -864,11 +902,31 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
     onEnd("left");
   };
   const hostAction = (task: (key: string) => Promise<unknown>, failure: string) => act(async () => void (hostKey && (await task(hostKey))), failure);
+  const extendRoom = (minutes: number) =>
+    hostAction(async (key) => {
+      const fresh = await api.extendRoom(code, key, minutes);
+      setRoom(fresh);
+      setNotice(`Mais tempo: a sala agora ${remainingText(fresh.expiresAt, Date.now())}.`);
+    }, "Não deu para dar mais tempo à sala. Tente de novo.");
+  const endsSoon = room.expiresAt - now < 15 * 60_000;
   const toggleLock = () => hostAction(async (key) => setRoom(await api.lockRoom(code, key, !room.locked)), "Não deu para trancar a sala. Tente de novo.");
   const endForAll = () => {
     if (!window.confirm("Encerrar a sala para todo mundo? Ninguém mais consegue entrar por este link.")) return;
     void hostAction((key) => api.endRoom(code, key), "Não deu para encerrar a sala. Tente de novo.");
   };
+  /** Troca microfone ou saída de som no meio da chamada. */
+  const changeAudio = (next: { micId?: string; speakerId?: string }) =>
+    act(async () => {
+      const mic = next.micId ?? micId;
+      const speaker = next.speakerId ?? speakerId;
+      markMicBusy();
+      await engine()?.applyVoiceSettings(roomVoice(mic, noiseOn, speaker));
+      markMicBusy();
+      setRoomMicId(mic);
+      setRoomSpeakerId(speaker);
+      storage.set(SPEAKER_KEY, speaker);
+      routeSounds(speaker);
+    }, "Não deu para trocar o aparelho de som. Confira se ele está ligado e tente de novo.");
   const playSound = (id: (typeof SOUNDBOARD)[number]["id"]) => {
     if (!soundboardGate(sentSounds.current, "eu", Date.now())) return setNotice("Calma: espere um instante para tocar outro som.");
     void act(async () => engine()?.sendSound(id), "O som não foi. Tente de novo.");
@@ -935,6 +993,11 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
             {room.locked && " · trancada"}
           </p>
         </div>
+        {host && endsSoon && (
+          <button type="button" className="button button--primary button--small" onClick={() => void extendRoom(30)}>
+            <Clock {...ICON_SM} /> Mais 30 min
+          </button>
+        )}
         {!inApp && (
           <a className="button button--secondary button--small sala__site" href={`${api.baseUrl}/`} target="_blank" rel="noopener">
             <Globe {...ICON_SM} /> Conhecer o Aurora
@@ -1028,7 +1091,7 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
           {panel === "chat" ? (
             <ChatPanel messages={chat} canChat={engineRef.current?.supports.chat ?? true} onSend={(text) => act(async () => engine()?.sendChat(text), "A mensagem não foi. Tente de novo.")} />
           ) : (
-            <PeoplePanel participants={participants} host={host} locked={room.locked} onToggleLock={() => void toggleLock()} onEndForAll={endForAll} menuFor={menuFor} />
+            <PeoplePanel participants={participants} host={host} locked={room.locked} onToggleLock={() => void toggleLock()} onExtend={(m) => void extendRoom(m)} onEndForAll={endForAll} menuFor={menuFor} />
           )}
         </aside>
       )}
@@ -1050,6 +1113,20 @@ function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code
             {sharing ? <ScreenShareOff {...ICON_CONTROL} /> : <MonitorUp {...ICON_CONTROL} />}
           </button>
         )}
+        <span className="sala-soundboard-anchor">
+          <button
+            type="button"
+            className={`sala-control${audioOpen ? " sala-control--active" : ""}`}
+            aria-haspopup="dialog"
+            aria-expanded={audioOpen}
+            aria-label="Microfone e saída de som"
+            title="Microfone e saída de som"
+            onClick={() => setAudioOpen((v) => !v)}
+          >
+            <Settings2 {...ICON_CONTROL} />
+          </button>
+          {audioOpen && <AudioPanel micId={micId} speakerId={speakerId} onChange={(next) => void changeAudio(next)} onClose={() => setAudioOpen(false)} />}
+        </span>
         {(engineRef.current?.supports.soundboard ?? true) && (
           <span className="sala-soundboard-anchor">
             <button
@@ -1170,6 +1247,7 @@ function PeoplePanel({
   host,
   locked,
   onToggleLock,
+  onExtend,
   onEndForAll,
   menuFor,
 }: {
@@ -1177,6 +1255,7 @@ function PeoplePanel({
   host: boolean;
   locked: boolean;
   onToggleLock: () => void;
+  onExtend: (minutes: number) => void;
   onEndForAll: () => void;
   menuFor: (p: MediaParticipant) => ReactNode;
 }) {
@@ -1199,6 +1278,14 @@ function PeoplePanel({
       </ul>
       {host && (
         <div className="sala-people__host">
+          <p className="sala-people__label">Mais tempo para a sala</p>
+          <div className="sala-people__extend">
+            {LIMITS.tempRoomExtendOptions.map((m) => (
+              <button key={m} type="button" className="button button--secondary button--small" onClick={() => onExtend(m)}>
+                +{m < 60 ? `${m} min` : `${m / 60} h`}
+              </button>
+            ))}
+          </div>
           <button type="button" className="button button--secondary button--block" onClick={onToggleLock}>
             {locked ? <LockOpen {...ICON_SM} /> : <Lock {...ICON_SM} />}
             {locked ? "Destrancar a sala" : "Trancar a sala"}
@@ -1344,6 +1431,106 @@ function SoundboardPanel({ volume, onVolume, onPlay, onClose }: { volume: number
         <span className="sala-muted sala-small">Volume para você: {volume}%</span>
         <input id={volumeId} type="range" min={0} max={100} step={5} value={volume} onChange={(e) => onVolume(Number(e.target.value))} />
       </label>
+    </div>
+  );
+}
+
+/** Escolha da saída de som com um botão para ouvir um toque nela. */
+function OutputPicker({ speakers, value, onChange }: { speakers: AudioDevice[]; value: string; onChange: (id: string) => void }) {
+  const id = useId();
+  const test = () => {
+    routeSounds(value);
+    roomSounds.play("userJoin");
+  };
+  return (
+    <div className="field">
+      <label className="field__label" htmlFor={id}>
+        Saída de som
+      </label>
+      <div className="sala-output">
+        <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+          {speakers.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="button button--secondary" onClick={test}>
+          <Volume2 {...ICON_SM} /> Testar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Na chamada: trocar microfone e saída de som sem sair da sala. */
+function AudioPanel({ micId, speakerId, onChange, onClose }: { micId: string; speakerId: string; onChange: (next: { micId?: string; speakerId?: string }) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const micSelect = useId();
+  const [devices, setDevices] = useState<{ inputs: AudioDevice[]; outputs: AudioDevice[] } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void listAudioDevices()
+      .then((found) => alive && setDevices({ inputs: systemLabels(found.inputs), outputs: systemLabels(found.outputs) }))
+      .catch(() => alive && setDevices({ inputs: [], outputs: [] }));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("select, button")?.focus();
+    const onPointer = (event: PointerEvent) => {
+      const anchor = ref.current?.parentElement;
+      if (anchor && !anchor.contains(event.target as Node)) onClose();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+      ref.current?.parentElement?.querySelector<HTMLButtonElement>(".sala-control")?.focus();
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose, devices === null]);
+  const canPickOutput = supportsOutputSelection() && (devices?.outputs.length ?? 0) > 1;
+  return (
+    <div ref={ref} className="sala-soundboard sala-audio" role="dialog" aria-label="Microfone e saída de som">
+      <p className="sala-soundboard__title">
+        <Settings2 {...ICON_SM} /> Microfone e saída de som
+      </p>
+      {devices === null ? (
+        <p className="sala-muted sala-small">Procurando aparelhos…</p>
+      ) : (
+        <>
+          {devices.inputs.length > 1 && (
+            <div className="field">
+              <label className="field__label" htmlFor={micSelect}>
+                Microfone
+              </label>
+              <select id={micSelect} className="input" value={devices.inputs.some((d) => d.id === micId) ? micId : "default"} onChange={(e) => onChange({ micId: e.target.value })}>
+                {devices.inputs.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {canPickOutput ? (
+            <OutputPicker speakers={devices.outputs} value={devices.outputs.some((d) => d.id === speakerId) ? speakerId : "default"} onChange={(id) => onChange({ speakerId: id })} />
+          ) : (
+            <p className="sala-muted sala-small">
+              {supportsOutputSelection()
+                ? "Só uma saída de som foi encontrada: o som sai nela. Ligue um fone ou caixa de som e abra de novo para escolher."
+                : "Este navegador não deixa escolher a saída de som: ela segue a do sistema. No Chrome, no Edge ou no app do Aurora dá para escolher."}
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }

@@ -239,6 +239,28 @@ describe("salas temporárias: convidados e anfitrião", () => {
     expect((media.rooms.get(room) ?? []).map((p) => p.identity)).not.toContain(target);
   });
 
+  it("mais tempo: só o anfitrião, só 30/60/120 min, e com teto", async () => {
+    const res = await create({ creator: { discordId: "780", name: "Zé" }, durationMinutes: 120 });
+    const { code } = res.data.room;
+    const path = `/api/rooms/${code}/extend`;
+    expect((await call("POST", path, { body: { minutes: 30 } })).status).toBe(403);
+    expect((await call("POST", path, { host: res.data.hostKey, body: { minutes: 45 } })).status).toBe(400);
+    const more = await call<TempRoomInfo>("POST", path, { host: res.data.hostKey, body: { minutes: 60 } });
+    expect(more.status).toBe(200);
+    expect(more.data.expiresAt).toBe(res.data.room.expiresAt + 60 * 60_000);
+    expect((await call<TempRoomInfo>("GET", `/api/rooms/${code}`)).data.expiresAt).toBe(more.data.expiresAt);
+  });
+
+  it("teto do tempo: 8 h à frente e 24 h no total", async () => {
+    const { extendedExpiry } = await import("./rooms.ts");
+    const h = 60 * 60_000;
+    expect(extendedExpiry({ createdAt: 0, expiresAt: 2 * h }, 120, 0)).toBe(4 * h);
+    expect(extendedExpiry({ createdAt: 0, expiresAt: 7.5 * h }, 120, 0)).toBe(8 * h); // 8 h à frente
+    expect(extendedExpiry({ createdAt: 0, expiresAt: 8 * h }, 60, 0)).toBeNull();
+    expect(extendedExpiry({ createdAt: 0, expiresAt: 23.5 * h }, 120, 20 * h)).toBe(24 * h); // 24 h no total
+    expect(extendedExpiry({ createdAt: 0, expiresAt: 24 * h }, 30, 23 * h)).toBeNull();
+  });
+
   it("nome do servidor do Discord vai para a sala, limpo", async () => {
     const res = await create({ creator: { discordId: "778", name: "Zé" }, discord: { guildId: "1", guildName: " Servidor\u200b dos\n  Amigos " } });
     expect(res.data.room.guildName).toBe("Servidor dos Amigos");

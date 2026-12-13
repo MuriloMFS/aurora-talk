@@ -204,6 +204,10 @@
   - Anfitrião sem atrito: botão "Sou o anfitrião" no cartão do bot (link só para quem criou), acesso lembrado no navegador enquanto a sala existe. Quem foi tirado não volta pelo mesmo navegador; recarregar a página não deixa "fantasma" (mesma vaga = mesma pessoa).
   - Mesa de sons com 8 sons originais sintetizados na hora (nada de arquivos de outros apps); só o identificador viaja pelo canal de dados, com espera de 1,5 s por pessoa e volume próprio.
   - Aviso discreto acima dos botões (some sozinho), logo da Aurora no lugar do quadrado colorido, e o cabeçalho mostra quem criou e de qual servidor do Discord veio.
+- **1.22.0** — **saída de som e mais tempo** na sala:
+  - Escolha da saída de som na entrada (com "Testar") e no meio da chamada, junto com o microfone; sons da sala e da mesa seguem a mesma saída (Chrome, Edge e app; Firefox/Safari usam a do sistema).
+  - Anfitrião dá mais tempo (+30 min, +1 h, +2 h; atalho "Mais 30 min" quando faltam menos de 15 min), com teto de 8 h à frente e 24 h no total; convidados e o cartão do bot veem o novo prazo.
+  - Barra da chamada menor no celular, sem passar da tela; o botão "Sou o anfitrião" saiu do cartão do bot.
 
 ## O que fica para depois (ordem sugerida)
 escolha de microfone/fone · DMs e amigos · anexos e prévia de links · cargos e permissões (pacote `permissions` do doc 03) · lista virtualizada para canais grandes · servidor hospedado (VPS) com HTTPS · depois, o restante do roadmap.

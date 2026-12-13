@@ -129,6 +129,14 @@ const joinBody = z.object({
 });
 const hostLinkBody = z.object({ discordId: z.string().regex(/^\d{1,20}$/, "ID do Discord inválido.") });
 const lockBody = z.object({ locked: z.boolean() });
+const extendBody = z.object({ minutes: z.number().int().refine((m) => (LIMITS.tempRoomExtendOptions as readonly number[]).includes(m), "Escolha 30 min, 1 h ou 2 h.") });
+
+/** Novo fim da sala ao pedir mais `minutes`, ou null se já está no limite (8 h à frente, 24 h de vida). */
+export function extendedExpiry(room: { createdAt: number; expiresAt: number }, minutes: number, now: number): number | null {
+  const ceiling = Math.min(now + LIMITS.tempRoomMinutesMax * 60_000, room.createdAt + LIMITS.tempRoomLifetimeMaxMinutes * 60_000);
+  const next = Math.min(room.expiresAt + minutes * 60_000, ceiling);
+  return next > room.expiresAt ? next : null;
+}
 
 export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { sweep: () => Promise<void> } {
   const { store, voice, media, turn, clientIp } = deps;
@@ -334,6 +342,16 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomDeps): { swee
     requireHost(request, room);
     requireOpen(room);
     store.setTempRoomLocked(room.code, lockBody.parse(request.body).locked);
+    return info(findRoom(room.code));
+  });
+
+  app.post<{ Params: { code: string } }>("/api/rooms/:code/extend", async (request) => {
+    const room = findRoom(request.params.code);
+    requireHost(request, room);
+    requireOpen(room);
+    const next = extendedExpiry(room, extendBody.parse(request.body).minutes, now());
+    if (next === null) throw new HttpError(409, "room_time_limit", "A sala já está no tempo máximo: até 8 h à frente e 24 h no total. Para mais, crie outra com o /aurora.");
+    store.setTempRoomExpiry(room.code, next);
     return info(findRoom(room.code));
   });
 

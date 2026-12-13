@@ -425,6 +425,9 @@ export const LIMITS = {
   tempRoomParticipantsMax: 25,
   tempRoomTitleMax: 80,
   tempRoomGuestNameMax: 32,
+  /** Mais tempo pelo anfitrião: nunca mais de 8 h à frente, nem mais de 24 h de vida no total. */
+  tempRoomExtendOptions: [30, 60, 120],
+  tempRoomLifetimeMaxMinutes: 24 * 60,
   /** Sala vazia por esse tempo (min) acaba sozinha. */
   tempRoomEmptyMinutes: 10,
   /** Tamanho do trecho da mensagem respondida. */

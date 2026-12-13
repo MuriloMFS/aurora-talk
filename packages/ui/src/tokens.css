@@ -212,6 +212,7 @@
   /* sala temporária pelo navegador (docs/16) */
   --room-panel-width: 340px;
   --room-control-size: 48px;
+  --room-control-size-sm: 40px;
   --room-lobby-width: 960px;
   --room-preview-max: 560px;
   --room-strip-tile: 200px;

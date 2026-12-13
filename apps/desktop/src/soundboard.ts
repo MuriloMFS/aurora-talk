@@ -200,11 +200,26 @@ const RECIPES: Record<SoundboardId, Recipe> = {
 };
 
 let shared: AudioContext | null = null;
+let sharedSink = "default";
+
+/** Saída de som da mesa (a mesma escolhida para a chamada). */
+export function setSoundboardOutput(deviceId: string): void {
+  sharedSink = deviceId || "default";
+  applySoundboardSink();
+}
+function applySoundboardSink() {
+  const context = shared as (AudioContext & { setSinkId?: (id: string) => Promise<void> }) | null;
+  // "" = padrão do sistema
+  void context?.setSinkId?.(sharedSink === "default" ? "" : sharedSink).catch(() => undefined);
+}
 
 /** Toca um som da mesa neste aparelho, no volume pedido (0–100). Sem Web Audio, fica em silêncio. */
 export function playSoundboard(id: SoundboardId, volume: number): void {
   if (volume <= 0 || typeof AudioContext === "undefined") return;
-  shared ??= new AudioContext();
+  if (!shared) {
+    shared = new AudioContext();
+    applySoundboardSink();
+  }
   if (shared.state === "suspended") void shared.resume();
   const master = shared.createGain();
   master.gain.value = Math.min(1, volume / 100) * 0.8;

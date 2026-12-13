@@ -272,6 +272,17 @@ body {
   inline-size: 100%;
   accent-color: var(--accent);
 }
+.sala-audio .field {
+  margin: 0;
+}
+.sala-output {
+  display: flex;
+  gap: var(--space-2);
+}
+.sala-output .input {
+  flex: 1;
+  min-inline-size: 0;
+}
 /* emoji de quem tocou um som, no canto do bloco */
 .sala-tile__sound {
   position: absolute;
@@ -627,6 +638,17 @@ body {
   margin: var(--space-2) 0;
   background: var(--border);
 }
+.sala-people__label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.sala-people__extend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
 .sala-people__hint {
   margin: 0;
   padding: var(--space-4) var(--space-5) 0;
@@ -791,21 +813,31 @@ body {
   .sala-grid-area {
     --sala-gap: var(--space-3);
   }
+  /* botões um pouco menores; se ainda não couberem, a barra quebra em duas linhas (nunca rola de lado) */
+  .sala {
+    --room-control-size: var(--room-control-size-sm);
+  }
   .sala__controls {
-    gap: var(--space-3);
+    flex-wrap: wrap;
+    gap: var(--space-2);
     padding-inline: var(--space-3);
   }
   .sala__controls-gap {
-    inline-size: 0;
+    display: none;
   }
   .sala__header .button {
     padding-inline: var(--space-3);
   }
-  /* no celular a mesa de sons ocupa a largura toda, acima dos botões */
+  /* no celular os painéis da barra ocupam a largura toda, logo acima dela (mesmo com duas linhas de botões) */
+  .sala__controls {
+    position: relative;
+  }
+  .sala-soundboard-anchor {
+    position: static;
+  }
   .sala-soundboard {
-    position: fixed;
     inset-inline: var(--space-3);
-    inset-block-end: calc(var(--room-control-size) + var(--space-5) * 2);
+    inset-block-end: 100%;
     inline-size: auto;
     max-inline-size: none;
     transform: none;

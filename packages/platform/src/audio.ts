@@ -83,6 +83,14 @@ export async function listAudioDevices(): Promise<AudioDevices> {
   return { inputs: pick("audioinput"), outputs: pick("audiooutput") };
 }
 
+/**
+ * Dá para escolher a saída de som aqui? Chrome, Edge e o app sim; Safari não (e o Firefox só lista
+ * as saídas depois de pedir uma a uma). Sem isso, o som sai no padrão do sistema.
+ */
+export function supportsOutputSelection(): boolean {
+  return typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
+}
+
 /** Avisa quando um fone/microfone é ligado ou desligado. Devolve o cancelamento. */
 export function onAudioDevicesChange(listener: () => void): () => void {
   const media = globalThis.navigator?.mediaDevices;
