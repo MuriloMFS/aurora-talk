@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
-import { AppWindow, Monitor, PanelTop, Volume2, VolumeX } from "lucide-react";
+import { AppWindow, Copy, ExternalLink, Monitor, PanelTop, Volume2, VolumeX } from "lucide-react";
 import {
   DEFAULT_SCREEN_SHARE_OPTIONS,
   SCREEN_SHARE_PROFILES,
@@ -130,6 +130,9 @@ export function screenShareErrorMessage(
   }
 }
 
+export const pickerName = (picker: ScreenPicker): string =>
+  picker === "firefox" ? "Firefox" : picker === "safari" ? "Safari" : "navegador";
+
 /** No navegador: o que o seletor dele faz com o som, conforme o que vai ser mostrado. */
 export function browserAudioHint(
   enabled: boolean,
@@ -137,7 +140,7 @@ export function browserAudioHint(
   picker: ScreenPicker,
 ): string {
   if (!pickerSharesAudio(picker))
-    return "Este navegador não transmite som, só a imagem. Para levar o som, use o Chrome, o Edge ou o app do Aurora.";
+    return `O ${pickerName(picker)} só transmite a imagem. Para levar o som, abra esta sala no Chrome, no Edge ou no app do Aurora.`;
   if (!enabled) return "Só a imagem. Ninguém ouve o som do seu computador.";
   if (surface === "browser")
     return "Deixe marcado “Compartilhar o áudio da aba” na próxima etapa. Só o som da aba vai junto.";
@@ -163,6 +166,7 @@ export function audioHint(
 export function ScreenShareDialog({
   systemAudioMode,
   environment = "app",
+  soundElsewhere,
   onStart,
   onStarted,
   onClose,
@@ -170,6 +174,8 @@ export function ScreenShareDialog({
   /** "native": o app instalado captura o som sozinho; "picker": depende do seletor do sistema. */
   systemAudioMode: PlatformInfo["systemAudio"];
   environment?: ShareEnvironment;
+  /** Navegador sem som de tela: como levar a pessoa para onde o som funciona. */
+  soundElsewhere?: { copyLink: () => Promise<boolean>; appLink: string };
   onStart: (options: ScreenShareOptions) => Promise<ScreenShareResult>;
   onStarted: (result: ScreenShareResult) => void;
   onClose: () => void;
@@ -187,6 +193,7 @@ export function ScreenShareDialog({
   const audioHintId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<boolean | null>(null);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -288,43 +295,81 @@ export function ScreenShareDialog({
           </div>
         </fieldset>
 
-        <label className="switch-row">
-          <span className="switch-row__icon" aria-hidden="true">
-            {options.systemAudio ? (
-              <Volume2 size={20} strokeWidth={1.75} />
-            ) : (
+        {soundPossible ? (
+          <label className="switch-row">
+            <span className="switch-row__icon" aria-hidden="true">
+              {options.systemAudio ? (
+                <Volume2 size={20} strokeWidth={1.75} />
+              ) : (
+                <VolumeX size={20} strokeWidth={1.75} />
+              )}
+            </span>
+            <span className="choice__text">
+              <span className="choice__title">
+                Transmitir o som do computador
+              </span>
+              <span id={audioHintId} className="choice__hint">
+                {browser
+                  ? browserAudioHint(options.systemAudio, options.surface, picker)
+                  : audioHint(
+                      options.systemAudio,
+                      systemAudioMode,
+                      excludesOwnAudio,
+                    )}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="switch"
+              aria-describedby={audioHintId}
+              checked={options.systemAudio}
+                onChange={(event) =>
+                setOptions((prev) => ({
+                  ...prev,
+                  systemAudio: event.target.checked,
+                }))
+              }
+            />
+          </label>
+        ) : (
+          <div className="switch-row switch-row--static" role="note">
+            <span className="switch-row__icon" aria-hidden="true">
               <VolumeX size={20} strokeWidth={1.75} />
-            )}
-          </span>
-          <span className="choice__text">
-            <span className="choice__title">
-              Transmitir o som do computador
             </span>
-            <span id={audioHintId} className="choice__hint">
-              {browser
-                ? browserAudioHint(options.systemAudio, options.surface, picker)
-                : audioHint(
-                    options.systemAudio,
-                    systemAudioMode,
-                    excludesOwnAudio,
-                  )}
+            <span className="choice__text">
+              <span className="choice__title">
+                Sem som do computador no {pickerName(picker)}
+              </span>
+              <span className="choice__hint">
+                {browserAudioHint(false, options.surface, picker)}
+              </span>
+              {soundElsewhere && (
+                <span className="share-no-sound__actions">
+                  <button
+                    type="button"
+                    className="button button--secondary button--small"
+                    onClick={() => void soundElsewhere.copyLink().then(setCopied)}
+                  >
+                    <Copy size={16} strokeWidth={1.75} aria-hidden="true" />
+                    Copiar link da sala
+                  </button>
+                  <a className="button button--secondary button--small" href={soundElsewhere.appLink}>
+                    <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" />
+                    Abrir no app
+                  </a>
+                </span>
+              )}
+              {copied !== null && (
+                <span className="choice__hint" role="status">
+                  {copied
+                    ? "Link copiado. Cole no Chrome ou no Edge e feche esta aba para não entrar duas vezes."
+                    : "Não deu para copiar. Copie o endereço da barra do navegador."}
+                </span>
+              )}
             </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            className="switch"
-            aria-describedby={audioHintId}
-            checked={soundPossible && options.systemAudio}
-            disabled={!soundPossible}
-            onChange={(event) =>
-              setOptions((prev) => ({
-                ...prev,
-                systemAudio: event.target.checked,
-              }))
-            }
-          />
-        </label>
+          </div>
+        )}
 
         {error && (
           <p className="form-error" role="alert">

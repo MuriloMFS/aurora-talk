@@ -27,7 +27,7 @@ describe("transmitir pelo navegador (sala temporária)", () => {
     expect(browserAudioHint(true, "browser", "chromium")).toContain("áudio da aba");
     expect(browserAudioHint(true, "window", "chromium")).toContain("não leva o som de uma janela");
     expect(browserAudioHint(true, "monitor", "chromium")).toContain("áudio do sistema");
-    expect(browserAudioHint(true, "monitor", "firefox")).toContain("não transmite som");
+    expect(browserAudioHint(true, "monitor", "firefox")).toContain("Firefox só transmite a imagem");
     expect(browserAudioHint(false, "browser", "chromium")).toContain("Só a imagem");
   });
 

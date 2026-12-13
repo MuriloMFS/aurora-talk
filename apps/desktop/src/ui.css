@@ -670,6 +670,19 @@
   background: var(--bg-hover);
   cursor: pointer;
 }
+.switch-row--static {
+  align-items: flex-start;
+  cursor: default;
+}
+.share-no-sound__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-block: var(--space-3) var(--space-1);
+}
+.share-no-sound__actions a {
+  text-decoration: none;
+}
 .switch-row__icon {
   display: grid;
   flex: none;

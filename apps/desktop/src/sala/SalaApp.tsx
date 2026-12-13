@@ -875,6 +875,14 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
         <ScreenShareDialog
           environment={shareSetup.environment}
           systemAudioMode={shareSetup.systemAudio}
+          soundElsewhere={{
+            appLink: `aurora://s/${code}`,
+            // quem é anfitrião leva o segredo junto (só para a própria área de transferência)
+            copyLink: () =>
+              navigator.clipboard
+                .writeText(`${api.baseUrl}/s/${code}${hostKey ? `#anfitriao=${hostKey}` : ""}`)
+                .then(() => true, () => false),
+          }}
           onStart={startShare}
           onStarted={(result) => result.audio === "failed" && setNotice("Sua tela está no ar, mas sem o som do computador.")}
           onClose={() => setShareDialog(false)}
