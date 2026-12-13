@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CameraFeed, MediaChatMessage, MediaParticipant, ScreenShare } from "@aurora/platform";
-import { appendChat, codeFromDeepLink, codeFromPath, durationText, endedText, gridColumns, hostKeyFromHash, remainingText, stageLayout } from "./room-view";
+import { appendChat, codeFromDeepLink, joinSound, codeFromPath, durationText, endedText, gridColumns, hostKeyFromHash, remainingText, stageLayout } from "./room-view";
 
 const person = (identity: string, local = false): MediaParticipant => ({ identity, name: identity, local, host: false, microphone: true, camera: false, screen: false });
 const feed = (identity: string, local = false) => ({ identity, local, attach: () => () => undefined }) as CameraFeed & ScreenShare;
@@ -60,5 +60,14 @@ describe("sala temporária: lógica da página", () => {
 
   it("grade quase quadrada", () => {
     expect([1, 2, 4, 5, 9, 10, 25].map(gridColumns)).toEqual([1, 2, 2, 3, 3, 4, 5]);
+  });
+
+  it("som de entrada: toca para mim ao entrar e para todos quando chega alguém; saída dos outros fica muda", () => {
+    expect(joinSound(null, [person("eu", true), person("ana")])).toBe("self");
+    expect(joinSound(null, [])).toBeNull();
+    const here = new Set(["eu", "ana"]);
+    expect(joinSound(here, [person("eu", true), person("ana"), person("beto")])).toBe("other");
+    expect(joinSound(here, [person("eu", true)])).toBeNull();
+    expect(joinSound(here, [person("eu", true), person("ana")])).toBeNull();
   });
 });

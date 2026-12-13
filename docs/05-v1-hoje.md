@@ -195,6 +195,10 @@
   - Na sala temporária: chave na antessala e botão na barra da chamada.
   - Sala pelo navegador: antes do seletor do navegador, o mesmo diálogo do app (tela inteira, janela ou **uma aba**, qualidade e som), com textos certos para cada navegador. No Firefox e no Safari, que têm o seletor próprio e não levam som, o diálogo avisa.
   - Segurança das salas: quem foi tirado e reconecta sai de novo; sala recriada depois do fim é fechada; nomes no cartão do Discord viram texto literal.
+- **1.20.0** — **quem fala aparece na hora** e sala mais completa ([medição](spikes/latencia-da-fala.md)):
+  - Indicativo de fala medido no próprio aparelho: acende em ~150 ms (antes ~530 ms, vindo do servidor). Vale na sala e no app do Windows.
+  - Sala: som ao entrar (para todos) e ao sair (só para quem sai); botão de tela cheia na tela compartilhada; botão "Conhecer o Aurora" para a página inicial; botões da chamada preenchidos, sem contorno serrilhado.
+  - Sala no Firefox e no Safari: em vez do interruptor de som travado, aviso com "Copiar link da sala" e "Abrir no app".
 
 ## O que fica para depois (ordem sugerida)
 escolha de microfone/fone · DMs e amigos · anexos e prévia de links · cargos e permissões (pacote `permissions` do doc 03) · lista virtualizada para canais grandes · servidor hospedado (VPS) com HTTPS · depois, o restante do roadmap.

@@ -3,10 +3,13 @@ import {
   AudioWaveform,
   Copy,
   Crown,
+  Globe,
   Lock,
   LockOpen,
   LogOut,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Mic,
   MicOff,
   MonitorUp,
@@ -46,12 +49,18 @@ import {
   type VoiceSettings,
 } from "@aurora/platform";
 import { ScreenShareDialog, type ShareEnvironment } from "../ui/ScreenShareDialog";
+import { SoundPlayer } from "../sounds";
 import { ApiClient, ApiError } from "../net/api";
 import { avatarIndex, initials } from "../messages";
-import { appendChat, codeFromPath, durationText, endedText, gridColumns, hostKeyFromHash, remainingText, stageLayout } from "./room-view";
+import { appendChat, codeFromPath, joinSound, durationText, endedText, gridColumns, hostKeyFromHash, remainingText, stageLayout } from "./room-view";
 
 const ICON = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
 const ICON_SM = { size: 16, strokeWidth: 1.75, "aria-hidden": true } as const;
+/** Ícones da barra da chamada: um pouco maiores e com traço firme, para não serrilhar em tela a 100%. */
+const ICON_CONTROL = { size: 22, strokeWidth: 2, "aria-hidden": true } as const;
+
+/** Sons da sala (sintetizados, originais): entrada para todos, saída só para quem sai. */
+const roomSounds = new SoundPlayer();
 const NAME_KEY = "aurora.sala.nome";
 const NOISE_KEY = "aurora.sala.ruido";
 
@@ -226,6 +235,7 @@ export function SalaApp({ code: codeProp, apiBase, defaultName, onClose }: SalaA
         <RoomView
           code={code!}
           hostKey={hostKey}
+          inApp={Boolean(codeProp)}
           initial={phase.room}
           join={phase.join}
           onEnd={async (reason) => {
@@ -597,7 +607,7 @@ function Lobby({ room, code, hostKey, defaultName, onClose, onJoined }: { room: 
 
 type Panel = "chat" | "people" | null;
 
-function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostKey: string | null; initial: TempRoomInfo; join: TempRoomJoinResponse; onEnd: (reason: MediaEndReason | "left") => void }) {
+function RoomView({ code, hostKey, inApp = false, initial, join, onEnd }: { code: string; hostKey: string | null; inApp?: boolean; initial: TempRoomInfo; join: TempRoomJoinResponse; onEnd: (reason: MediaEndReason | "left") => void }) {
   const api = useContext(ApiContext);
   const [room, setRoom] = useState(initial);
   const [state, setState] = useState<VoiceConnectionState>("connecting");
@@ -605,6 +615,20 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
   const [cameras, setCameras] = useState<CameraFeed[]>([]);
   const [shares, setShares] = useState<ScreenShare[]>([]);
   const [speaking, setSpeaking] = useState<ReadonlySet<string>>(new Set());
+  const seenRef = useRef<ReadonlySet<string> | null>(null);
+  const focusRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement !== null && document.fullscreenElement === focusRef.current);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  const toggleFullscreen = () => {
+    const element = focusRef.current;
+    if (!element) return;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    else void element.requestFullscreen?.().catch(() => setNotice("Este navegador não deixou maximizar. Tente de novo ou use a tecla F11."));
+  };
   const [chat, setChat] = useState<MediaChatMessage[]>([]);
   const [unread, setUnread] = useState(0);
   const [panel, setPanel] = useState<Panel>(() => (window.matchMedia?.("(min-width: 1100px)").matches ? "chat" : null));
@@ -649,14 +673,24 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
             onStateChange: (next) => alive && setState(next),
             onSpeakingChange: (next) => alive && setSpeaking(next),
             onScreenSharesChange: (next) => alive && setShares(next),
-            onParticipantsChange: (next) => alive && setParticipants(next),
+            onParticipantsChange: (next) => {
+              if (!alive) return;
+              const sound = joinSound(seenRef.current, next);
+              if (sound) roomSounds.play(sound === "self" ? "voiceConnect" : "userJoin");
+              seenRef.current = new Set(next.map((p) => p.identity));
+              setParticipants(next);
+            },
             onCamerasChange: (next) => alive && setCameras(next),
             onChatMessage: (message) => {
               if (!alive) return;
               setChat((list) => appendChat(list, message));
               if (!message.local && panelRef.current !== "chat") setUnread((n) => n + 1);
             },
-            onEnded: (reason) => alive && onEnd(reason),
+            onEnded: (reason) => {
+              if (!alive) return;
+              roomSounds.play("voiceDisconnect");
+              onEnd(reason);
+            },
           },
           { muted: !(devices?.micOn ?? false), deafened: false, voice: roomVoice(devices?.micId ?? "default", devices?.noise ?? noiseOn) },
         );
@@ -730,6 +764,7 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
       setNotice(next ? "Supressão de ruído ligada." : "Supressão de ruído desligada: só o filtro básico do navegador.");
     }, "Não deu para mudar a supressão de ruído. Tente de novo.");
   const leave = async () => {
+    roomSounds.play("voiceDisconnect");
     await engine()?.leave();
     onEnd("left");
   };
@@ -763,6 +798,11 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
             {room.locked && " · trancada"}
           </p>
         </div>
+        {!inApp && (
+          <a className="button button--secondary button--small sala__site" href={`${api.baseUrl}/`} target="_blank" rel="noopener">
+            <Globe {...ICON_SM} /> Conhecer o Aurora
+          </a>
+        )}
         <button type="button" className="button button--secondary button--small" onClick={() => void copyLink()}>
           <Copy {...ICON_SM} /> Copiar link
         </button>
@@ -779,8 +819,17 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
 
       <main className="sala__stage" aria-label="Chamada">
         {layout.focus ? (
-          <div className="sala-focus">
+          <div className="sala-focus" ref={focusRef} onDoubleClick={toggleFullscreen}>
             <MediaVideo source={layout.focus} className="sala-focus__video" label={`Tela de ${nameOf(layout.focus.identity)}`} />
+            <button
+              type="button"
+              className="sala-focus__fullscreen"
+              aria-label={fullscreen ? "Sair da tela cheia" : "Ver a tela compartilhada em tela cheia"}
+              title={fullscreen ? "Sair da tela cheia (Esc)" : "Tela cheia"}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? <Minimize2 {...ICON} /> : <Maximize2 {...ICON} />}
+            </button>
             <span className="sala-tile__name">
               <MonitorUp {...ICON_SM} /> {layout.focus.local ? "Sua tela" : `Tela de ${nameOf(layout.focus.identity)}`}
             </span>
@@ -844,31 +893,31 @@ function RoomView({ code, hostKey, initial, join, onEnd }: { code: string; hostK
 
       <nav className="sala__controls" aria-label="Controles da chamada">
         <button type="button" className={`sala-control${micOn ? "" : " sala-control--off"}`} aria-pressed={!micOn} aria-label={micOn ? "Desligar microfone" : "Ligar microfone"} title={micOn ? "Desligar microfone" : "Ligar microfone"} onClick={() => void toggleMic()}>
-          {micOn ? <Mic {...ICON} /> : <MicOff {...ICON} />}
+          {micOn ? <Mic {...ICON_CONTROL} /> : <MicOff {...ICON_CONTROL} />}
         </button>
         <button type="button" className={`sala-control${camOn ? "" : " sala-control--off"}`} aria-pressed={!camOn} aria-label={camOn ? "Desligar câmera" : "Ligar câmera"} title={camOn ? "Desligar câmera" : "Ligar câmera"} onClick={() => void toggleCam()}>
-          {camOn ? <Video {...ICON} /> : <VideoOff {...ICON} />}
+          {camOn ? <Video {...ICON_CONTROL} /> : <VideoOff {...ICON_CONTROL} />}
         </button>
         {supportsNoiseFilter() && (
           <button type="button" className={`sala-control${noiseOn ? "" : " sala-control--off"}`} aria-pressed={noiseOn} aria-label={noiseOn ? "Desligar supressão de ruído" : "Ligar supressão de ruído"} title={noiseOn ? "Supressão de ruído ligada" : "Supressão de ruído desligada"} onClick={() => void toggleNoise()}>
-            <AudioWaveform {...ICON} />
+            <AudioWaveform {...ICON_CONTROL} />
           </button>
         )}
         {canShareScreen() && (
           <button type="button" className={`sala-control${sharing ? " sala-control--active" : ""}`} aria-pressed={sharing} aria-label={sharing ? "Parar de compartilhar a tela" : "Compartilhar a tela"} title={sharing ? "Parar de compartilhar" : "Compartilhar a tela"} onClick={() => void toggleShare()}>
-            {sharing ? <ScreenShareOff {...ICON} /> : <MonitorUp {...ICON} />}
+            {sharing ? <ScreenShareOff {...ICON_CONTROL} /> : <MonitorUp {...ICON_CONTROL} />}
           </button>
         )}
         <span className="sala__controls-gap" />
         <button type="button" className={`sala-control${panel === "chat" ? " sala-control--active" : ""}`} aria-pressed={panel === "chat"} aria-label={unread ? `Chat, ${unread} mensagens novas` : "Chat"} title="Chat" onClick={() => openPanel("chat")}>
-          <MessageSquare {...ICON} />
+          <MessageSquare {...ICON_CONTROL} />
           {unread > 0 && <span className="sala-control__badge">{unread > 9 ? "9+" : unread}</span>}
         </button>
         <button type="button" className={`sala-control${panel === "people" ? " sala-control--active" : ""}`} aria-pressed={panel === "people"} aria-label={`Pessoas (${participants.length})`} title="Pessoas" onClick={() => openPanel("people")}>
-          <Users {...ICON} />
+          <Users {...ICON_CONTROL} />
         </button>
         <button type="button" className="sala-control sala-control--leave" aria-label="Sair da sala" title="Sair da sala" onClick={() => void leave()}>
-          <PhoneOff {...ICON} />
+          <PhoneOff {...ICON_CONTROL} />
         </button>
       </nav>
       {shareDialog && (

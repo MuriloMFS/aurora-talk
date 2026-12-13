@@ -143,18 +143,22 @@ body {
   inline-size: var(--room-control-size);
   block-size: var(--room-control-size);
   padding: 0;
-  border: var(--border-width) solid var(--border-strong);
+  /* sem contorno: círculo de 1 px serrilha em tela a 100%; o preenchimento marca o botão */
+  border: none;
   border-radius: var(--radius-full);
-  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
   color: var(--text-primary);
   cursor: pointer;
   transition: background-color var(--dur-fast) ease;
 }
 .sala-control:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text-primary) 20%, transparent);
+}
+.sala-control:focus-visible {
+  outline: var(--ring-width) solid var(--focus-ring);
+  outline-offset: var(--ring-offset);
 }
 .sala-control--off {
-  border-color: var(--danger);
   background: var(--danger);
   color: var(--on-danger);
 }
@@ -163,7 +167,6 @@ body {
   filter: brightness(1.1);
 }
 .sala-control--active {
-  border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -171,7 +174,6 @@ body {
   background: var(--accent-hover);
 }
 .sala-control--leave {
-  border-color: var(--danger);
   background: var(--danger);
   color: var(--on-danger);
   inline-size: calc(var(--room-control-size) * 1.4);
@@ -333,6 +335,41 @@ body {
   inline-size: 100%;
   block-size: 100%;
   object-fit: contain;
+}
+.sala-focus:fullscreen {
+  border-radius: 0;
+  background: var(--bg-rail);
+}
+.sala-focus__fullscreen {
+  position: absolute;
+  inset-block-start: var(--space-3);
+  inset-inline-end: var(--space-3);
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--space-8);
+  block-size: var(--space-8);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--video-label-bg);
+  color: var(--video-label-fg);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+.sala-focus:hover .sala-focus__fullscreen,
+.sala-focus__fullscreen:focus-visible,
+.sala-focus:fullscreen .sala-focus__fullscreen {
+  opacity: 1;
+}
+.sala-focus__fullscreen:focus-visible {
+  outline: var(--ring-width) solid var(--focus-ring);
+  outline-offset: var(--ring-offset);
+}
+@media (hover: none) {
+  .sala-focus__fullscreen {
+    opacity: 1;
+  }
 }
 
 .sala__panel {
@@ -507,6 +544,10 @@ body {
   }
   .sala__header .button {
     padding-inline: var(--space-3);
+  }
+  /* no celular sobra pouco espaço: o atalho do site some, o "Copiar link" fica */
+  .sala__site {
+    display: none;
   }
 }
 

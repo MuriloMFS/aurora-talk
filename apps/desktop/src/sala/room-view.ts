@@ -94,3 +94,13 @@ export function stageLayout(participants: readonly MediaParticipant[], cameras: 
 export function gridColumns(count: number): number {
   return Math.max(1, Math.ceil(Math.sqrt(count)));
 }
+
+/**
+ * Som de entrada da sala: "self" quando eu acabei de entrar, "other" quando chegou mais alguém.
+ * `previous` null = primeira lista depois de conectar (quem já estava lá não conta como chegada).
+ * Saídas dos outros não tocam nada; a minha saída toca só para mim, fora daqui.
+ */
+export function joinSound(previous: ReadonlySet<string> | null, next: readonly MediaParticipant[]): "self" | "other" | null {
+  if (previous === null) return next.some((p) => p.local) ? "self" : null;
+  return next.some((p) => !p.local && !previous.has(p.identity)) ? "other" : null;
+}

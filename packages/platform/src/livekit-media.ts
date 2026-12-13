@@ -1,4 +1,5 @@
-import { AudioPresets, ConnectionState, DisconnectReason, Room, RoomEvent, Track, type AudioCaptureOptions, type LocalAudioTrack, type Participant, type RemoteTrack } from "livekit-client";
+import { AudioPresets, ConnectionState, DisconnectReason, Room, RoomEvent, Track, type AudioCaptureOptions, type LocalAudioTrack, type Participant, type RemoteAudioTrack, type RemoteTrack } from "livekit-client";
+import { QUIET, SPEAKING_POLL_MS, nextSpeaking, receiverLevel, sameSet, type SpeakingState } from "./speaking";
 import { DEFAULT_VOICE_SETTINGS, captureConstraints, type VoiceSettings } from "./audio";
 import { MicrophoneProcessor } from "./gain-processor";
 import { supportsNoiseFilter } from "./noise-filter";
@@ -74,6 +75,13 @@ function shareOf(identity: string, local: boolean, track: VideoTrack): ScreenSha
 /** MediaEngine sobre LiveKit (WebRTC do WebView2 no Windows). */
 export class LiveKitMediaEngine implements MediaEngine {
   private room: Room | null = null;
+  // "quem fala" medido aqui (ver speaking.ts); o aviso do servidor fica só de reserva
+  private speakingTimer: ReturnType<typeof setInterval> | null = null;
+  private speakingStates = new Map<string, SpeakingState>();
+  private speakingNow: ReadonlySet<string> = new Set();
+  private serverSpeakers: ReadonlySet<string> = new Set();
+  private meterContext: AudioContext | null = null;
+  private meters = new Map<string, { trackId: string; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; data: Float32Array<ArrayBuffer> }>();
   private events: MediaEngineEvents | null = null;
   private deafened = false;
   private readonly audioElements = new Set<HTMLMediaElement>();
@@ -115,7 +123,10 @@ export class LiveKitMediaEngine implements MediaEngine {
     this.events = events;
     this.deafened = options.deafened;
     room.on(RoomEvent.ConnectionStateChanged, (state) => events.onStateChange(toState(state)));
-    room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => events.onSpeakingChange(new Set(speakers.map((p) => p.identity))));
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      this.serverSpeakers = new Set(speakers.map((p) => p.identity));
+    });
+    this.speakingTimer = setInterval(() => this.pollSpeaking(), SPEAKING_POLL_MS);
     room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
       if (track.kind === Track.Kind.Audio) this.attachAudio(track);
       else if (publication.source === Track.Source.ScreenShare) {
@@ -194,6 +205,85 @@ export class LiveKitMediaEngine implements MediaEngine {
     await this.applyMicrophoneProcessing();
   }
 
+  private pollSpeaking(): void {
+    const room = this.room;
+    if (!room || !this.events) return;
+    const now = Date.now();
+    const clock = { perf: performance.now(), epoch: now };
+    const next = new Set<string>();
+    const decide = (identity: string, level: number | null) => {
+      if (level === null) {
+        if (this.serverSpeakers.has(identity)) next.add(identity); // sem leitura aqui: vale o servidor
+        return;
+      }
+      const state = nextSpeaking(this.speakingStates.get(identity) ?? QUIET, level, now);
+      this.speakingStates.set(identity, state);
+      if (state.speaking) next.add(identity);
+    };
+    for (const participant of room.remoteParticipants.values()) {
+      const publication = participant.getTrackPublication(Track.Source.Microphone);
+      const track = publication?.track as RemoteAudioTrack | undefined;
+      const muted = !publication || publication.isMuted || !track;
+      decide(participant.identity, muted ? 0 : (receiverLevel(track.receiver, clock) ?? this.meterLevel(participant.identity, track.mediaStreamTrack)));
+    }
+    const microphone = this.microphone();
+    const mine = microphone && !microphone.isMuted ? (microphone.sender?.track ?? microphone.mediaStreamTrack) : undefined;
+    decide(room.localParticipant.identity, mine ? this.meterLevel(room.localParticipant.identity, mine) : 0);
+    for (const identity of this.meters.keys()) {
+      if (identity !== room.localParticipant.identity && !room.remoteParticipants.has(identity)) this.dropMeter(identity);
+    }
+    if (sameSet(next, this.speakingNow)) return;
+    this.speakingNow = next;
+    this.events.onSpeakingChange(next);
+  }
+
+  /** Nível (RMS, 0–1) de uma trilha de áudio, medido aqui; null = não deu para medir. */
+  private meterLevel(identity: string, track: MediaStreamTrack | undefined): number | null {
+    if (!track || track.readyState !== "live") return 0;
+    try {
+      this.meterContext ??= new AudioContext({ latencyHint: "interactive" });
+      const context = this.meterContext;
+      let meter = this.meters.get(identity);
+      if (meter?.trackId !== track.id) {
+        this.dropMeter(identity);
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 1024;
+        const source = context.createMediaStreamSource(new MediaStream([track]));
+        source.connect(analyser);
+        meter = { trackId: track.id, source, analyser, data: new Float32Array(analyser.fftSize) };
+        this.meters.set(identity, meter);
+      }
+      if (context.state === "suspended") {
+        void context.resume().catch(() => undefined);
+        return null;
+      }
+      meter.analyser.getFloatTimeDomainData(meter.data);
+      let sum = 0;
+      for (const sample of meter.data) sum += sample * sample;
+      return Math.sqrt(sum / meter.data.length);
+    } catch {
+      return null;
+    }
+  }
+
+  private dropMeter(identity: string): void {
+    const meter = this.meters.get(identity);
+    if (!meter) return;
+    meter.source.disconnect();
+    this.meters.delete(identity);
+  }
+
+  private stopSpeakingDetection(): void {
+    if (this.speakingTimer) clearInterval(this.speakingTimer);
+    this.speakingTimer = null;
+    for (const identity of [...this.meters.keys()]) this.dropMeter(identity);
+    void this.meterContext?.close().catch(() => undefined);
+    this.meterContext = null;
+    this.speakingStates.clear();
+    this.speakingNow = new Set();
+    this.serverSpeakers = new Set();
+  }
+
   private microphone(): LocalAudioTrack | undefined {
     return this.room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
   }
@@ -223,6 +313,7 @@ export class LiveKitMediaEngine implements MediaEngine {
   async leave(): Promise<void> {
     const room = this.room;
     this.room = null;
+    this.stopSpeakingDetection();
     this.pushToTalk = null;
     this.userMuted = true;
     await this.stopSystemAudio();

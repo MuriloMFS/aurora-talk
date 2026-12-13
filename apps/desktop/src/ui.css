@@ -23,6 +23,7 @@
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
   font-size: var(--text-sm);
+  text-decoration: none; /* link com cara de botão */
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-standard);
 }
@@ -679,9 +680,6 @@
   flex-wrap: wrap;
   gap: var(--space-3);
   margin-block: var(--space-3) var(--space-1);
-}
-.share-no-sound__actions a {
-  text-decoration: none;
 }
 .switch-row__icon {
   display: grid;
